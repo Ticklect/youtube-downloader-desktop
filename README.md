@@ -6,7 +6,7 @@ A native Windows app for browsing public YouTube channels and saving permitted v
 
 **[Download the published Desktop Beta](https://github.com/Ticklect/youtube-downloader-desktop/releases/latest)** · [Screenshots](#screenshots)
 
-The walkthrough and screenshots below show the current source tree. The published Beta may be an earlier build.
+The walkthrough and screenshots below match the [19 November 2026 Windows x64 Beta](https://github.com/Ticklect/youtube-downloader-desktop/releases/tag/standalone-beta-20261119).
 
 ## Install
 
@@ -39,11 +39,11 @@ Use **From your searches** to pin frequently visited channels to the **Saved** s
 | :---: | :---: |
 | ![Choose video quality, audio, captions, and destination](docs/screenshots/options.png) | ![View completed downloads, failed jobs, and retry controls](docs/screenshots/downloads.png) |
 
-**Mono theme at minimum window size**
+**Mono theme**
 
 ![YouTube Downloader Desktop Beta in Mono theme](docs/screenshots/mono-library.png)
 
-Screenshots use isolated sample data.
+Captured from the standalone Windows app using a sample channel and simulated download history. No real download history is shown.
 
 ## What it supports
 
