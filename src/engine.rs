@@ -1506,24 +1506,37 @@ mod tests {
         assert!(result.1.contains("PROBE_OK"));
     }
 
+    // cmd.exe is already required by the Windows runner. Use built-in commands
+    // for these fixtures so a cold Windows PowerShell startup is not part of
+    // the pipe reader test. Only pass fixed test command strings here.
     #[cfg(windows)]
-    #[test]
-    fn subprocess_reader_reports_progress_from_stderr_and_stdout() {
-        let child = Command::new("powershell.exe")
-            .args([
-                "-NoProfile", "-NonInteractive", "-Command",
-                "[Console]::Error.WriteLine('__YCD_PROGRESS__41.6%|3MiB/s|00:09'); [Console]::Out.WriteLine('__YCD_PROGRESS__92%|4MiB/s|00:02'); [Console]::Out.WriteLine('PROBE_OK')",
-            ])
+    fn pipe_test_child(script: &'static str) -> std::process::Child {
+        use std::os::windows::process::CommandExt;
+
+        Command::new("cmd.exe")
+            .args(["/D", "/C"])
+            .raw_arg(script)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
-            .unwrap();
+            .unwrap()
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn subprocess_reader_reports_progress_from_stderr_and_stdout() {
+        let child = pipe_test_child(concat!(
+            "echo __YCD_PROGRESS__41.6%^|3MiB/s^|00:09 1>&2 & ",
+            "echo __YCD_PROGRESS__92%^|4MiB/s^|00:02 & echo PROBE_OK",
+        ));
         let events = Arc::new(Mutex::new(Vec::new()));
         let received = Arc::clone(&events);
-        let (_, output) = run_bounded(child, Duration::from_secs(8), None, move |percent, _| {
-            received.lock().unwrap().push(percent);
-        })
-        .unwrap();
+        let (success, output) =
+            run_bounded(child, Duration::from_secs(15), None, move |percent, _| {
+                received.lock().unwrap().push(percent);
+            })
+            .unwrap();
+        assert!(success);
         let recorded = events.lock().unwrap();
         assert!(recorded.contains(&42), "{recorded:?}");
         assert!(recorded.contains(&92), "{recorded:?}");
@@ -1533,16 +1546,14 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn subprocess_reader_retains_the_last_error_after_long_stderr() {
-        let child = Command::new("powershell.exe")
-            .args([
-                "-NoProfile", "-NonInteractive", "-Command",
-                "[Console]::Error.WriteLine('noise' * 4000); [Console]::Error.WriteLine('ERROR: FINAL_FAILURE'); exit 1",
-            ])
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let error = run_bounded(child, Duration::from_secs(8), None, |_, _| {}).unwrap_err();
+        // Emit one line longer than the 16 KiB diagnostic cap, followed by the
+        // actionable error on its own line. set /p writes without a newline.
+        let child = pipe_test_child(concat!(
+            "(for /L %i in (1,1,400) do ",
+            "@<nul set /p =noise-noise-noise-noise-noise-noise-noise-noise-noise-noise) 1>&2 & ",
+            "echo. 1>&2 & echo ERROR: FINAL_FAILURE 1>&2 & exit /b 1",
+        ));
+        let error = run_bounded(child, Duration::from_secs(15), None, |_, _| {}).unwrap_err();
         assert_eq!(error.trim(), "ERROR: FINAL_FAILURE");
     }
 
