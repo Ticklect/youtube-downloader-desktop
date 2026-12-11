@@ -28,3 +28,7 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Securit
 opt-level = "s"
 lto = "thin"
 strip = true
+
+# SHA-256 runs over the payload and all four tools on every launch.
+[profile.release.package.sha2]
+opt-level = 3

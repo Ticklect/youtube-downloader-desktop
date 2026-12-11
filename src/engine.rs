@@ -29,6 +29,7 @@ pub struct Video {
 pub enum Mode {
     Video,
     Audio,
+    Source,
     Captions,
 }
 
@@ -36,6 +37,7 @@ impl Mode {
     pub fn parse(value: &str) -> Result<Self, String> {
         match value {
             "video" => Ok(Self::Video),
+            "source" => Ok(Self::Source),
             "audio" => Ok(Self::Audio),
             "captions" => Ok(Self::Captions),
             _ => Err("Choose a supported download mode.".into()),
@@ -335,12 +337,17 @@ pub fn download_arguments(
         return Err("Choose an absolute download folder.".into());
     }
     let mut args = vec!["--ignore-config", "--no-playlist", "--windows-filenames", "--continue",
-        "--no-overwrites", "--no-warnings", "--newline", "--progress", "--concurrent-fragments", "4",
+        "--no-overwrites", "--no-warnings", "--newline", "--progress", "--progress-delta", "0.2", "--abort-on-unavailable-fragments",
         "--progress-template", "download:__YCD_PROGRESS__%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s",
         "--paths", "home:", "-o", "%(uploader|Channel).90B/%(title).150B [%(id)s].%(ext)s"]
         .into_iter().map(str::to_string).collect::<Vec<_>>();
     let paths_index = args.iter().position(|x| x == "home:").unwrap();
     args[paths_index] = format!("home:{}", root.display());
+    if mode == Mode::Source {
+        // Never collide with MP3 conversion intermediates.
+        *args.last_mut().unwrap() =
+            "%(uploader|Channel).90B/%(title).150B [%(id)s] [source].%(ext)s".into();
+    }
     if mode == Mode::Video {
         // A Best and a 1080p (or 720p) request can both resolve to the same
         // actual height. Include the requested quality so --no-overwrites
@@ -359,9 +366,9 @@ pub fn download_arguments(
     match mode {
         Mode::Video => {
             let format = if quality == "best" {
-                "bv*[vcodec^=avc1]+ba[acodec^=mp4a]/b[ext=mp4]/bv*+ba/b".to_string()
+                "bv*+ba/b".to_string()
             } else {
-                format!("bv*[vcodec^=avc1][height<={quality}]+ba[acodec^=mp4a]/b[ext=mp4][height<={quality}]/bv*[height<={quality}]+ba/b[height<={quality}]")
+                format!("bv*[height<={quality}]+ba/b[height<={quality}]")
             };
             args.extend([
                 "-f".into(),
@@ -369,6 +376,9 @@ pub fn download_arguments(
                 "--merge-output-format".into(),
                 "mp4/mkv".into(),
             ]);
+        }
+        Mode::Source => {
+            args.extend(["-f".into(), "bestaudio".into()]);
         }
         Mode::Audio => args.extend([
             "-f".into(),
@@ -397,7 +407,7 @@ pub fn download_arguments(
     args.push(
         match mode {
             Mode::Captions => "after_video:__YCD_CAPTIONS__%(requested_subtitles)j",
-            Mode::Video | Mode::Audio => "after_move:__YCD_FILE__%(filepath)j",
+            Mode::Video | Mode::Audio | Mode::Source => "after_move:__YCD_FILE__%(filepath)j",
         }
         .into(),
     );
@@ -412,7 +422,9 @@ fn validate_download_output(
 ) -> Result<Vec<PathBuf>, String> {
     let missing = match mode {
         Mode::Captions => "No English captions were saved for this video.",
-        Mode::Video | Mode::Audio => "yt-dlp finished without saving the requested file.",
+        Mode::Video | Mode::Audio | Mode::Source => {
+            "yt-dlp finished without saving the requested file."
+        }
     };
     let root = folder.canonicalize().map_err(|_| missing)?;
     let mut saved = Vec::new();
@@ -517,14 +529,19 @@ pub fn find_dependency(file: &str) -> Result<PathBuf, String> {
     ))
 }
 
-pub fn load_channel(executable: &Path, url: &str) -> Result<(String, Vec<Video>, bool), String> {
-    load_channel_page(executable, url, 1)
+pub fn load_channel(
+    executable: &Path,
+    url: &str,
+    cancel: Arc<AtomicBool>,
+) -> Result<(String, Vec<Video>, bool), String> {
+    load_channel_page(executable, url, 1, cancel)
 }
 
 pub fn load_channel_page(
     executable: &Path,
     url: &str,
     start: usize,
+    cancel: Arc<AtomicBool>,
 ) -> Result<(String, Vec<Video>, bool), String> {
     let (page_start, page_end) = channel_page_args(start)?;
     let url = channel_url(url)?;
@@ -539,14 +556,19 @@ pub fn load_channel_page(
             "--ignore-errors",
             &url,
         ],
+        cancel,
     )?;
     parse_channel_page_json(&output, start)
 }
 
-pub fn load_video(executable: &Path, url: &str) -> Result<Video, String> {
+pub fn load_video(executable: &Path, url: &str, cancel: Arc<AtomicBool>) -> Result<Video, String> {
     let id = video_id(url)?.ok_or("Enter a YouTube video or Shorts link.")?;
     let url = format!("{WATCH_URL_PREFIX}{id}");
-    let output = load_metadata(executable, &["--no-playlist", "--skip-download", &url])?;
+    let output = load_metadata(
+        executable,
+        &["--no-playlist", "--skip-download", &url],
+        cancel,
+    )?;
     parse_video_json(&output, &id)
 }
 
@@ -558,7 +580,14 @@ fn parse_video_json(text: &str, expected_id: &str) -> Result<Video, String> {
         .ok_or_else(|| "yt-dlp did not return metadata for this video.".into())
 }
 
-fn load_metadata(executable: &Path, args: &[&str]) -> Result<String, String> {
+fn load_metadata(
+    executable: &Path,
+    args: &[&str],
+    cancel: Arc<AtomicBool>,
+) -> Result<String, String> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err("Lookup cancelled.".into());
+    }
     let runtime = executable
         .parent()
         .ok_or("yt-dlp has no parent directory.")?
@@ -585,7 +614,7 @@ fn load_metadata(executable: &Path, args: &[&str]) -> Result<String, String> {
     let child = command
         .spawn()
         .map_err(|e| format!("Unable to launch yt-dlp: {e}"))?;
-    let (_, output) = run_bounded(child, Duration::from_secs(100), None, |_, _| {})?;
+    let (_, output) = run_bounded(child, Duration::from_secs(100), Some(cancel), |_, _| {})?;
     Ok(output)
 }
 
@@ -874,6 +903,7 @@ pub fn run_bounded(
 }
 
 pub struct DownloadSpec<'a> {
+    pub fragments: usize,
     pub executable: &'a Path,
     pub ffmpeg: &'a Path,
     pub video: &'a Video,
@@ -899,6 +929,13 @@ pub fn download_video(
     if !runtime.is_file() {
         return Err("The bundled Deno runtime is missing from the bin folder.".into());
     }
+    args.splice(
+        0..0,
+        [
+            "--concurrent-fragments".into(),
+            spec.fragments.clamp(1, 8).to_string(),
+        ],
+    );
     args.insert(0, format!("{}", bin_dir.display()));
     args.insert(0, "--ffmpeg-location".to_string());
     args.insert(0, format!("deno:{}", runtime.display()));
@@ -1334,6 +1371,12 @@ mod tests {
             duration: "1:00".into(),
             uploaded: String::new(),
         };
+        let source = download_arguments(&video, Mode::Source, "best", folder).unwrap();
+        assert!(source.iter().any(|v| v == "bestaudio"));
+        assert!(source.iter().any(|v| v.contains("[source]")));
+        assert!(!source.iter().any(|v| v == "--extract-audio"));
+        let best = download_arguments(&video, Mode::Video, "best", folder).unwrap();
+        assert!(best.iter().any(|v| v == "bv*+ba/b"));
         let arguments = download_arguments(&video, Mode::Video, "720", folder).unwrap();
         assert!(arguments.join(" ").contains("%(height)sp"));
         assert_eq!(
@@ -1466,6 +1509,7 @@ mod tests {
         let cancel = Arc::new(AtomicBool::new(true));
         let result = download_video(
             DownloadSpec {
+                fragments: 4,
                 executable: Path::new("missing-yt-dlp.exe"),
                 ffmpeg: Path::new("missing-ffmpeg.exe"),
                 video: &video,

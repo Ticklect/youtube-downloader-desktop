@@ -101,12 +101,34 @@ fn begin_channel_request(generation: &AtomicU64) -> u64 {
     generation.fetch_add(1, Ordering::SeqCst) + 1
 }
 
+type FirstPage = (String, Vec<Video>, bool);
+
+/// Session-only. Keep first pages separate from user selections and paging.
+#[derive(Default)]
+struct RecentChannels(std::collections::VecDeque<(String, std::time::Instant, FirstPage)>);
+
+impl RecentChannels {
+    fn get(&self, url: &str) -> Option<FirstPage> {
+        self.0
+            .iter()
+            .find(|(key, time, _)| key == url && time.elapsed().as_secs() < 60)
+            .map(|(_, _, page)| page.clone())
+    }
+
+    fn insert(&mut self, url: String, page: FirstPage) {
+        self.0.retain(|(key, _, _)| *key != url);
+        self.0.push_front((url, std::time::Instant::now(), page));
+        self.0.truncate(4);
+    }
+}
+
 #[derive(Default)]
 struct State {
     theme: String,
     videos: Vec<(Video, bool)>,
     jobs: Vec<Job>,
     active: usize,
+    pressure: usize,
     channel_name: String,
     channel_url: String,
     channel_next_start: Option<usize>,
@@ -260,6 +282,7 @@ fn restore_state() -> (State, Option<String>) {
                         .collect(),
                     jobs,
                     active: 0,
+                    pressure: 0,
                     channel_name: saved.channel_name,
                     channel_url: saved.channel_url,
                     channel_next_start: saved.channel_next_start,
@@ -410,7 +433,9 @@ fn visible_selected_count(items: &[(Video, bool)], search: &str) -> usize {
     let term = search.trim().to_lowercase();
     items
         .iter()
-        .filter(|(video, selected)| *selected && video.title.to_lowercase().contains(&term))
+        .filter(|(video, selected)| {
+            *selected && (term.is_empty() || video.title.to_lowercase().contains(&term))
+        })
         .count()
 }
 
@@ -467,6 +492,7 @@ fn existing_video_thumbnails(
 ) -> std::collections::HashMap<String, slint::Image> {
     (0..model.row_count())
         .filter_map(|index| model.row_data(index))
+        .filter(|row| row.thumbnail.size().width > 0)
         .map(|row| (row.id.to_string(), row.thumbnail))
         .collect()
 }
@@ -475,11 +501,7 @@ fn thumbnail_for_video(
     id: &str,
     previous: &std::collections::HashMap<String, slint::Image>,
 ) -> slint::Image {
-    previous.get(id).cloned().unwrap_or_else(|| {
-        thumbnails::cached(id)
-            .and_then(|path| slint::Image::load_from_path(&path).ok())
-            .unwrap_or_default()
-    })
+    previous.get(id).cloned().unwrap_or_default()
 }
 
 fn video_row_unchanged(existing: &VideoRow, refreshed: &VideoRow) -> bool {
@@ -506,7 +528,7 @@ fn publish_filtered_videos(ui: &MainWindow, state: &State) {
     let visible_rows = state
         .videos
         .iter()
-        .filter(|(video, _)| video.title.to_lowercase().contains(&filter))
+        .filter(|(video, _)| filter.is_empty() || video.title.to_lowercase().contains(&filter))
         .map(|(video, selected)| VideoRow {
             id: video.id.clone().into(),
             title: video.title.clone().into(),
@@ -664,6 +686,7 @@ fn visible_thumbnail_ids(model: &ModelRc<VideoRow>, first: usize, count: usize) 
         .chain(end..end.saturating_add(4).min(model.row_count()))
         .chain(first.saturating_sub(2)..first.min(model.row_count()))
         .filter_map(|index| model.row_data(index))
+        .filter(|row| row.thumbnail.size().width == 0)
         .map(|row| row.id.to_string())
         .collect()
 }
@@ -683,6 +706,7 @@ fn task_row_for_job(index: usize, job: &Job) -> TaskRow {
             match job.mode {
                 Mode::Video => "Video",
                 Mode::Audio => "MP3",
+                Mode::Source => "Source audio",
                 Mode::Captions => "Captions",
             },
             if job.mode == Mode::Video {
@@ -691,6 +715,8 @@ fn task_row_for_job(index: usize, job: &Job) -> TaskRow {
                 } else {
                     &job.quality
                 }
+            } else if job.mode == Mode::Audio {
+                "Converted"
             } else {
                 "Original"
             },
@@ -981,6 +1007,39 @@ fn publish(ui: &MainWindow, state: &State) {
     publish_tasks(ui, state);
 }
 
+// Back off only on transport pressure. A missing video, unavailable
+// captions or a cancelled transfer says nothing about available bandwidth.
+fn next_pressure(current: usize, error: Option<&str>) -> usize {
+    match error {
+        None => current.saturating_sub(1),
+        Some(message) => {
+            let message = message.to_ascii_lowercase();
+            if [
+                "http error 429",
+                "http error 503",
+                "timed out",
+                "connection reset",
+                "too many requests",
+            ]
+            .iter()
+            .any(|needle| message.contains(needle))
+            {
+                engine::MAX_PARALLEL - 1
+            } else {
+                current
+            }
+        }
+    }
+}
+
+fn fragment_limit(running: usize, pressure: usize) -> usize {
+    if pressure != 0 {
+        1
+    } else {
+        (8 / running.max(1)).clamp(2, 8)
+    }
+}
+
 fn schedule(ui: &MainWindow, state: &Arc<Mutex<State>>, yt_dlp: PathBuf, ffmpeg: PathBuf) {
     schedule_after_completion(ui, state, yt_dlp, ffmpeg, None);
 }
@@ -1037,9 +1096,10 @@ fn schedule_after_completion(
     ffmpeg: PathBuf,
     finished_index: Option<usize>,
 ) {
-    let to_start = {
+    let (to_start, running, pressure) = {
         let mut state = state.lock().unwrap();
-        match reserve_and_commit_jobs(&mut state, &store::session_path(), engine::MAX_PARALLEL) {
+        let limit = engine::MAX_PARALLEL - state.pressure;
+        match reserve_and_commit_jobs(&mut state, &store::session_path(), limit) {
             Ok(to_start) => {
                 if ui.get_queue_save_failed() {
                     ui.set_queue_save_failed(false);
@@ -1051,7 +1111,7 @@ fn schedule_after_completion(
                 } else {
                     publish_tasks(ui, &state);
                 }
-                to_start
+                (to_start, state.active, state.pressure)
             }
             Err(error) => {
                 ui.set_queue_save_failed(true);
@@ -1078,6 +1138,7 @@ fn schedule_after_completion(
             let progress_mailbox_for_worker = progress_mailbox.clone();
             let result = engine::download_video(
                 engine::DownloadSpec {
+                    fragments: fragment_limit(running, pressure),
                     executable: &yt_dlp,
                     ffmpeg: &ffmpeg,
                     video: &video,
@@ -1130,6 +1191,12 @@ fn schedule_after_completion(
                 };
                 {
                     let mut value = state.lock().unwrap();
+                    if !cancel.load(Ordering::Relaxed) {
+                        value.pressure = next_pressure(
+                            value.pressure,
+                            result.as_ref().err().map(String::as_str),
+                        );
+                    }
                     if let Some(job) = value.jobs.get_mut(index) {
                         job.status = match &result {
                             Ok(_) => JobState::Completed,
@@ -1250,9 +1317,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some(single_instance::InstanceGuard::acquire()?)
     };
     let ui = MainWindow::new()?;
-    // Provision and verify the embedded tools on first launch, while leaving
-    // the established session/history location completely unchanged.
-    let runtime_error = runtime::embedded_runtime_dir().err();
     let (loaded_state, restore_notice) = restore_state();
     let folder = loaded_state.folder.clone();
     ui.set_channel_url(loaded_state.channel_url.clone().into());
@@ -1289,9 +1353,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     ui.get_library_first_row().max(0) as usize,
                     ui.get_library_visible_rows().max(1) as usize,
                 ),
-                "setup" if ui.get_direct_video_setup() => {
-                    visible_thumbnail_ids(&ui.get_selected_videos(), 0, 1)
-                }
+                "setup" => visible_thumbnail_ids(
+                    &ui.get_selected_videos(),
+                    ui.get_selection_first_row().max(0) as usize,
+                    if ui.get_direct_video_setup() {
+                        1
+                    } else {
+                        ui.get_selection_visible_rows().max(1) as usize
+                    },
+                ),
                 _ => Vec::new(),
             };
             worker.request(ids);
@@ -1396,25 +1466,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
 
-    match (
-        engine::find_dependency("yt-dlp.exe"),
-        engine::find_dependency("ffmpeg.exe"),
-        engine::find_dependency("deno.exe"),
-    ) {
-        (Ok(_), Ok(_), Ok(_)) => {
-            show_error(&ui, "Ready — bundled yt-dlp, FFmpeg and Deno detected.")
-        }
-        _ => show_error(
-            &ui,
-            "Dependencies not found. Install the complete package with its bin folder.",
-        ),
-    }
-    if let Some(notice) = restore_notice {
-        show_error(&ui, notice);
-    }
-    if let Some(error) = runtime_error {
-        ui.set_status_text(format!("Bundled tools could not be prepared: {error}").into());
-    }
+    ui.set_preparing_tools(true);
+    show_error(
+        &ui,
+        restore_notice.unwrap_or_else(|| "Ready. Paste a channel or video link.".into()),
+    );
 
     ui.on_add_recommended_channel({
         let weak = ui.as_weak();
@@ -1469,11 +1525,31 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
 
+    let metadata_cancel = Rc::new(std::cell::RefCell::new(Arc::new(AtomicBool::new(false))));
     let channel_request_generation = Arc::new(AtomicU64::new(0));
+    ui.on_cancel_lookup({
+        let weak = ui.as_weak();
+        let pages = pages.clone();
+        let metadata_cancel = metadata_cancel.clone();
+        let generation = channel_request_generation.clone();
+        move || {
+            let Some(ui) = weak.upgrade() else { return };
+            if !ui.get_loading() {
+                return;
+            }
+            begin_channel_request(&generation);
+            metadata_cancel.borrow().store(true, Ordering::Relaxed);
+            ui.set_loading(false);
+            ui.set_more_available(pages.lock().unwrap().available);
+            show_error(&ui, "Lookup cancelled.");
+        }
+    });
     ui.on_load_channel({
         let weak = ui.as_weak();
         let state = state.clone();
         let pages = pages.clone();
+        let recent = Arc::new(Mutex::new(RecentChannels::default()));
+        let metadata_cancel = metadata_cancel.clone();
         let channel_request_generation = channel_request_generation.clone();
         move || {
             let Some(ui) = weak.upgrade() else {
@@ -1481,6 +1557,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             };
             // Even an invalid newer attempt supersedes an earlier in-flight
             // request. Otherwise the older response can replace its error.
+            let cancel = Arc::new(AtomicBool::new(false));
+            metadata_cancel
+                .replace(cancel.clone())
+                .store(true, Ordering::Relaxed);
             let generation = begin_channel_request(&channel_request_generation);
             {
                 let mut paging = pages.lock().unwrap();
@@ -1503,15 +1583,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     return;
                 }
             };
-            let exe = match engine::find_dependency("yt-dlp.exe") {
-                Ok(exe) => exe,
-                Err(error) => {
-                    ui.set_loading(false);
-                    ui.set_more_available(pages.lock().unwrap().available);
-                    show_channel_load_error(&ui, &state.lock().unwrap(), error);
-                    return;
-                }
-            };
             ui.set_channel_error("".into());
             if is_video {
                 ui.set_loading(true);
@@ -1521,7 +1592,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let pages = pages.clone();
                 let channel_request_generation = channel_request_generation.clone();
                 std::thread::spawn(move || {
-                    let result = engine::load_video(&exe, &canonical);
+                    let result = engine::find_dependency("yt-dlp.exe")
+                        .and_then(|exe| engine::load_video(&exe, &canonical, cancel));
                     let _ = slint::invoke_from_event_loop(move || {
                         if channel_request_generation.load(Ordering::SeqCst) != generation {
                             return;
@@ -1554,8 +1626,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let weak = weak.clone();
             let pages = pages.clone();
             let channel_request_generation = channel_request_generation.clone();
+            let recent = recent.clone();
             std::thread::spawn(move || {
-                let result = engine::load_channel(&exe, &canonical);
+                // Explicitly reloading the open channel always refreshes it.
+                let cached = if same_channel {
+                    None
+                } else {
+                    recent.lock().unwrap().get(&canonical)
+                };
+                let hit = cached.is_some();
+                let result = cached.map(Ok).unwrap_or_else(|| {
+                    engine::find_dependency("yt-dlp.exe")
+                        .and_then(|exe| engine::load_channel(&exe, &canonical, cancel))
+                });
                 let _ = slint::invoke_from_event_loop(move || {
                     if channel_request_generation.load(Ordering::SeqCst) != generation {
                         return;
@@ -1567,13 +1650,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     match result {
                         Ok((name, videos, has_more)) => {
                             let page_len = videos.len();
-                            show_error(
-                                &ui,
-                                format!(
-                                    "Loaded {} videos. Select which to download.",
-                                    videos.len()
-                                ),
-                            );
+                            if hit {
+                                show_error(&ui, "Recent uploads restored. Load again to refresh.");
+                            } else {
+                                recent.lock().unwrap().insert(
+                                    canonical.clone(),
+                                    (name.clone(), videos.clone(), has_more),
+                                );
+                                show_error(
+                                    &ui,
+                                    format!("Loaded {page_len} videos. Select which to download."),
+                                );
+                            }
                             {
                                 let mut value = state.lock().unwrap();
                                 let clean_name =
@@ -1608,7 +1696,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             if !same_channel {
                                 ui.set_video_search("".into());
                             }
-                            publish(&ui, &state.lock().unwrap());
+                            publish_videos(&ui, &state.lock().unwrap());
                             ui.invoke_request_thumbnails();
                         }
                         Err(error) => {
@@ -1640,22 +1728,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 paging.next_start
             };
             let generation = channel_request_generation.load(Ordering::SeqCst);
-            let (url, executable) = {
-                let value = state.lock().unwrap();
-                (
-                    value.channel_url.clone(),
-                    engine::find_dependency("yt-dlp.exe"),
-                )
-            };
-            let executable = match executable {
-                Ok(exe) => exe,
-                Err(error) => {
-                    pages.lock().unwrap().fetching = false;
-                    ui.set_more_available(false);
-                    ui.set_more_error(error.into());
-                    return;
-                }
-            };
+            let url = state.lock().unwrap().channel_url.clone();
+            let cancel = metadata_cancel.borrow().clone();
             ui.set_more_available(false);
             ui.set_loading_more(true);
             ui.set_more_error("".into());
@@ -1664,7 +1738,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let state = Arc::downgrade(&state);
             let channel_request_generation = channel_request_generation.clone();
             std::thread::spawn(move || {
-                let result = engine::load_channel_page(&executable, &url, start);
+                let result = engine::find_dependency("yt-dlp.exe")
+                    .and_then(|exe| engine::load_channel_page(&exe, &url, start, cancel));
                 let _ = slint::invoke_from_event_loop(move || {
                     if channel_request_generation.load(Ordering::SeqCst) != generation {
                         return;
@@ -1801,6 +1876,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let state = state.clone();
         move || {
             let Some(ui) = weak.upgrade() else { return };
+            if ui.get_preparing_tools() {
+                show_error(&ui, "Preparing download tools. Try again in a moment.");
+                return;
+            }
             let folder = PathBuf::from(ui.get_download_folder().to_string());
             if !folder.is_absolute() {
                 show_download_error(&ui, "Choose a valid absolute download directory.");
@@ -1901,7 +1980,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             show_error(
                 &ui,
                 format!(
-                    "Queued up to {added} items. Running {} simultaneously.",
+                    "Queued {added}. Up to {} simultaneous downloads.",
                     engine::MAX_PARALLEL
                 ),
             );
@@ -1939,6 +2018,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let state = state.clone();
         move || {
             let Some(ui) = weak.upgrade() else { return };
+            if ui.get_preparing_tools() {
+                show_error(&ui, "Preparing download tools. Try again in a moment.");
+                return;
+            }
             if !ui.get_queue_save_failed() {
                 return;
             }
@@ -1965,6 +2048,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let state = state.clone();
         move || {
             let Some(ui) = weak.upgrade() else { return };
+            if ui.get_preparing_tools() {
+                show_error(&ui, "Preparing download tools. Try again in a moment.");
+                return;
+            }
             let yt_dlp = match engine::find_dependency("yt-dlp.exe") {
                 Ok(path) => path,
                 Err(e) => {
@@ -2045,6 +2132,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let state = state.clone();
         move |index| {
             let Some(ui) = weak.upgrade() else { return };
+            if ui.get_preparing_tools() {
+                show_error(&ui, "Preparing download tools. Try again in a moment.");
+                return;
+            }
             let yt = match engine::find_dependency("yt-dlp.exe") {
                 Ok(path) => path,
                 Err(error) => {
@@ -2129,22 +2220,39 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ui.set_queue_count("3 total · 1 active · 1 completed · 1 failed".into());
         }
     }
-    if std::env::var("YTD_UI_SMOKE_PREVIEW").as_deref() != Ok("1")
-        && state
-            .lock()
-            .unwrap()
-            .jobs
-            .iter()
-            .any(|job| job.status == JobState::Queued)
-    {
-        if let (Ok(yt_dlp), Ok(ffmpeg), Ok(_deno)) = (
-            engine::find_dependency("yt-dlp.exe"),
-            engine::find_dependency("ffmpeg.exe"),
-            engine::find_dependency("deno.exe"),
-        ) {
-            schedule(&ui, &state, yt_dlp, ffmpeg);
-        }
-    }
+    // Keep cache verification and extraction off the UI thread. No restored
+    // job can start before the entire runtime has passed integrity checks.
+    let weak = ui.as_weak();
+    let startup_state = Arc::downgrade(&state);
+    std::thread::spawn(move || {
+        let tools = (|| {
+            let yt = engine::find_dependency("yt-dlp.exe")?;
+            let ffmpeg = engine::find_dependency("ffmpeg.exe")?;
+            engine::find_dependency("deno.exe")?;
+            Ok::<_, String>((yt, ffmpeg))
+        })();
+        let _ = slint::invoke_from_event_loop(move || {
+            let (Some(ui), Some(state)) = (weak.upgrade(), startup_state.upgrade()) else {
+                return;
+            };
+            ui.set_preparing_tools(false);
+            match tools {
+                Err(error) => show_error(&ui, error),
+                Ok((yt, ffmpeg)) => {
+                    if std::env::var("YTD_UI_SMOKE_PREVIEW").as_deref() != Ok("1")
+                        && state
+                            .lock()
+                            .unwrap()
+                            .jobs
+                            .iter()
+                            .any(|j| j.status == JobState::Queued)
+                    {
+                        schedule(&ui, &state, yt, ffmpeg);
+                    }
+                }
+            }
+        });
+    });
     // On Windows, requesting a native size before show() can be overwritten
     // during the first winit layout pass. Apply the size after creating the
     // OS window, before entering the Slint event loop.
@@ -2191,6 +2299,32 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(test)]
 mod ui_state_tests {
     use super::*;
+    #[test]
+    fn transport_pressure_reduces_work_and_success_recovers_gradually() {
+        assert_eq!(fragment_limit(1, 0), 8);
+        assert_eq!(fragment_limit(3, 0), 2);
+        let pressure = next_pressure(0, Some("ERROR: HTTP Error 429"));
+        assert_eq!(pressure, 2);
+        assert_eq!(fragment_limit(1, pressure), 1);
+        assert_eq!(next_pressure(pressure, Some("Private video")), 2);
+        assert_eq!(next_pressure(pressure, None), 1);
+        assert_eq!(next_pressure(1, None), 0);
+    }
+
+    #[test]
+    fn recent_channels_expire_and_refresh_without_growing() {
+        let mut recent = RecentChannels::default();
+        for n in 0..5 {
+            recent.insert(n.to_string(), (n.to_string(), vec![], false));
+        }
+        assert!(recent.get("0").is_none());
+        recent.insert("4".into(), ("Updated".into(), vec![], true));
+        assert_eq!(recent.0.len(), 4);
+        assert_eq!(recent.get("4").unwrap().0, "Updated");
+        recent.0[0].1 -= std::time::Duration::from_secs(61);
+        assert!(recent.get("4").is_none());
+    }
+
     fn init_ui_testing() {
         static INIT: std::sync::Once = std::sync::Once::new();
         INIT.call_once(i_slint_backend_testing::init_integration_test_with_system_time);

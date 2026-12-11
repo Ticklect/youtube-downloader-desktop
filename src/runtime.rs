@@ -231,6 +231,7 @@ fn expected_manifest(
     directory: &Path,
     bundle_id: &str,
     entries: &[Entry],
+    verify_files: bool,
 ) -> Result<String, String> {
     let mut manifest = format!("YTD-RUNTIME-COMPLETE-1\n{bundle_id}\n");
     for entry in entries {
@@ -247,7 +248,11 @@ fn expected_manifest(
         // payload digest, not proof that the on-disk executable still matches.
         // Hash the existing bytes on every reuse so same-length corruption or
         // a modified file with a preserved timestamp cannot pass validation.
-        let actual_sha256 = digest_file(&path)?;
+        let actual_sha256 = if verify_files {
+            digest_file(&path)?
+        } else {
+            entry.sha256
+        };
         if actual_sha256 != entry.sha256 {
             return Err(format!(
                 "Embedded runtime file {} failed its SHA-256 check.",
@@ -282,7 +287,7 @@ fn validate_runtime_dir(
     bundle_id: &str,
     entries: &[Entry],
 ) -> Result<(), String> {
-    let expected = expected_manifest(directory, bundle_id, entries)?;
+    let expected = expected_manifest(directory, bundle_id, entries, true)?;
     let actual = fs::read_to_string(directory.join(MANIFEST_NAME)).map_err(|_| {
         "Embedded runtime completion manifest is missing or unreadable.".to_string()
     })?;
@@ -349,7 +354,9 @@ fn extract_entry(payload: &[u8], entry: &Entry, directory: &Path) -> Result<(), 
 }
 
 fn write_manifest(directory: &Path, bundle_id: &str, entries: &[Entry]) -> Result<(), String> {
-    let contents = expected_manifest(directory, bundle_id, entries)?;
+    // Extraction already verified each stream. The subsequent validation
+    // independently hashes the files on disk before publication.
+    let contents = expected_manifest(directory, bundle_id, entries, false)?;
     let temporary = directory.join(format!("{MANIFEST_NAME}.tmp"));
     let mut file = OpenOptions::new()
         .write(true)
@@ -403,9 +410,20 @@ fn ensure_runtime_at(payload: &[u8], base: &Path, bundle_id: &str) -> Result<Pat
     let staging =
         staging.ok_or_else(|| "Cannot allocate a unique runtime staging directory.".to_string())?;
     let extraction = (|| {
-        for entry in &entries {
-            extract_entry(payload, entry, &staging)?;
-        }
+        // Independent streams, separate output handles. Join every writer before
+        // checking the manifest or cleaning up a failed staging directory.
+        std::thread::scope(|scope| {
+            let writers: Vec<_> = entries
+                .iter()
+                .map(|entry| scope.spawn(|| extract_entry(payload, entry, &staging)))
+                .collect();
+            for writer in writers {
+                writer
+                    .join()
+                    .map_err(|_| "Runtime extraction worker failed.")??;
+            }
+            Ok::<(), String>(())
+        })?;
         write_manifest(&staging, bundle_id, &entries)?;
         validate_runtime_dir(&staging, bundle_id, &entries)?;
         Ok::<(), String>(())

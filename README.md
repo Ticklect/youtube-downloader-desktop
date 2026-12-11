@@ -2,11 +2,11 @@
 
 **Windows x64 | Beta | Free and open source**
 
-A native Windows app for browsing public YouTube channels and saving permitted videos, MP3 audio, or available captions. Paste a channel link to browse uploads, or paste a video or Shorts link to go straight to download settings.
+A native Windows app for browsing public YouTube channels and saving permitted videos, original audio streams, MP3 files, or available captions. Paste a channel link to browse uploads, or paste a video or Shorts link to go straight to download settings.
 
-**[Download the published Desktop Beta](https://github.com/Ticklect/youtube-downloader-desktop/releases/latest)** · [Screenshots](#screenshots)
+**[Download the published Desktop Beta](https://github.com/Ticklect/youtube-downloader-desktop/releases/latest)** · [Screenshots](#screenshots) | [Windows measurements](docs/windows-performance.md)
 
-The walkthrough and screenshots below match the [19 November 2026 Windows x64 Beta](https://github.com/Ticklect/youtube-downloader-desktop/releases/tag/standalone-beta-20261119).
+The screenshots show the current source build. The [published Windows Beta](https://github.com/Ticklect/youtube-downloader-desktop/releases/latest) predates the new layout, source audio option and adaptive scheduling.
 
 ## Install
 
@@ -24,8 +24,10 @@ Older Windows x64 ZIP packages contain the EXE and a separate `bin` directory. T
 
 1. Paste a public YouTube channel, video, Shorts, or `youtu.be` link into **Library**, then click **Load channel or video**.
 2. For a channel, select the videos you want and click **Continue**. The title filter searches loaded uploads. **Load more videos** works while the filter is active. A single-video link goes straight to **Download settings**.
-3. Choose Video, Audio MP3, or Captions and a save location. Video downloads also offer a quality setting.
+3. Choose Video, Audio MP3, Source audio, or Captions and a save location. **Source audio** keeps the best available audio-only stream without conversion. **Audio MP3** converts for compatibility. Video quality limits apply across codecs, so the best stream can require a player with AV1 or VP9 support.
 4. Click **Start downloads**. In **Downloads**, you can check progress, retry a failure, cancel a job, and reveal a newly completed file with **Show in folder**. Earlier records still offer **Open folder**.
+
+The app keeps the first page of up to four channels in memory for one minute. Switching back can reuse that page. Loading the open channel again always requests fresh results. **Cancel lookup** stops a pending request and keeps your previous library.
 
 Use **From your searches** to pin frequently visited channels to the **Saved** shelf. Suggestions come from successful channel loads on this computer. The footer lets you switch between **YouTube Red** and **Mono** or enter fullscreen.
 
@@ -43,17 +45,17 @@ Use **From your searches** to pin frequently visited channels to the **Saved** s
 
 ![YouTube Downloader Desktop Beta in Mono theme](docs/screenshots/mono-library.png)
 
-Captured from the standalone Windows app using a sample channel and simulated download history. No real download history is shown.
+Captured from the standalone Windows source build using a sample channel and simulated download history. No real download history is shown.
 
 ## What it supports
 
-| Feature | Current Beta |
+| Feature | Current source build |
 | --- | --- |
 | Channel browsing | Up to 1,000 upload positions in batches of 200, with the next page saved across restarts |
 | Direct downloads | A public watch, Shorts, or `youtu.be` link opens Download settings |
 | Channel shortcuts | Suggested channels based on your local successful channel searches; pin to or remove from the saved channels bar |
 | Video | Best available, 1080p, 720p, or 360p, when available |
-| Audio | MP3 output |
+| Audio | Original audio stream or MP3 conversion |
 | Captions | English captions, if available for the video |
 | Downloads | Folder selection, progress, cancellation, retries, queue recovery, and completed-file locations |
 | Processing | yt-dlp, FFmpeg, FFprobe, and Deno embedded in the standalone EXE and extracted locally on first launch |
@@ -83,7 +85,7 @@ cargo clippy --locked --all-targets -- -D warnings
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package-windows.ps1 -Tag Local-Build
 ```
 
-The packaging script downloads and checksum-verifies the upstream tool assets, freshly extracts the verified archives, builds a raw-DEFLATE payload, and passes its path and SHA-256 into a required embedded-runtime release build. It creates a standalone EXE and a `THIRD-PARTY-NOTICES Local-Build.txt` file under `dist/`. Output names are immutable: the script refuses to overwrite an existing output, so use a new `-Tag` for each package. Packaging requires network access to the upstream release and checksum URLs.
+PowerShell 7.2 or newer enables stronger DEFLATE compression. Windows PowerShell also works. The packaging script downloads and checksum-verifies the upstream tool assets, freshly extracts the verified archives, builds a raw-DEFLATE payload, and passes its path and SHA-256 into a required embedded-runtime release build. It creates a standalone EXE and a `THIRD-PARTY-NOTICES Local-Build.txt` file under `dist/`. Output names are immutable: the script refuses to overwrite an existing output, so use a new `-Tag` for each package. Packaging requires network access to the upstream release and checksum URLs.
 
 To run the Windows GUI smoke tests against that EXE:
 

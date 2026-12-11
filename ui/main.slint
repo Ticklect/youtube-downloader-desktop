@@ -138,7 +138,7 @@ component MediaThumbnail inherits Rectangle {
         y: parent.height - self.height - 5px;
         width: max(30px, duration-label.preferred-width + 10px);
         height: 21px;
-        background: #111115ed;
+        background: #101116ed;
         border-radius: 4px;
         duration-label := Text {
             width: parent.width; height: parent.height;
@@ -161,21 +161,21 @@ export component MainWindow inherits Window {
 
     in-out property <string> theme: "red";
     private property <bool> mono: root.theme == "mono";
-    private property <color> accent: root.mono ? #eeeeee : #df153f;
+    private property <color> accent: root.mono ? #eeeeee : #db163d;
     private property <color> accent-ink: root.mono ? #111214 : #ffffff;
-    private property <color> canvas: root.mono ? #141414 : #111115;
-    private property <color> surface: root.mono ? #212121 : #1a1a20;
-    private property <color> field: root.mono ? #2c2c2c : #25252d;
+    private property <color> canvas: root.mono ? #141414 : #101116;
+    private property <color> surface: root.mono ? #212121 : #1b1d24;
+    private property <color> field: root.mono ? #2c2c2c : #272a33;
     private property <color> edge: root.mono ? #383838 : #32323b;
     private property <color> ink: #f5f5f6;
     private property <color> muted: root.mono ? #d0d0d0 : #b0b2b6;
     private property <color> faded: root.mono ? #a4a4a4 : #95989d;
-    private property <color> selected-bg: root.mono ? #303030 : #2d1e28;
+    private property <color> selected-bg: root.mono ? #303030 : #2b1b24;
     private property <color> row-hover: root.mono ? #292929 : #25252e;
     private property <color> selected-hover: root.mono ? #383838 : #37232f;
     private property <color> divider: root.mono ? #2b2b2b : #26262e;
-    private property <length> library-row-height: root.compact-view ? 72px : 94px;
-    private property <length> library-art-width: root.compact-view ? 104px : 136px;
+    private property <length> library-row-height: root.compact-view ? 60px : 68px;
+    private property <length> library-art-width: root.compact-view ? 88px : 98px;
     private property <length> library-title-expansion: 64px;
     private property <length> queue-row-height: root.compact-view ? 94px : 106px;
     private property <length> direct-preview-width: min(368px, max(160px, (root.height - 515px) * 16 / 9));
@@ -225,6 +225,11 @@ export component MainWindow inherits Window {
     in-out property <string> more-error: "";
     in-out property <bool> fullscreen-active: false;
     in-out property <bool> maximized-active: false;
+    in-out property <bool> preparing-tools;
+    in-out property <int> selection-first-row;
+    in-out property <int> selection-visible-rows: 10;
+    changed selection-first-row => { root.request-thumbnails(); }
+    changed selection-visible-rows => { root.request-thumbnails(); }
     in-out property <bool> compact-view: false;
     changed width => {
         root.compact-view = root.width < 1100px;
@@ -247,6 +252,7 @@ export component MainWindow inherits Window {
     callback toggle-fullscreen();
     callback toggle-maximize();
     callback load-channel();
+    callback cancel-lookup();
     callback load-more();
     callback request-thumbnails();
     callback leave-direct-video();
@@ -315,7 +321,11 @@ export component MainWindow inherits Window {
                             border-radius: 9px;
                             border-width: tab-hit.has-focus ? 1px : 0px;
                             border-color: root.muted;
-                            background: root.page == tab.page ? root.field : tab-hit.has-hover ? root.row-hover : transparent;
+                            background: root.page == tab.page ? root.selected-bg : tab-hit.has-hover ? root.row-hover : transparent;
+                            if root.page == tab.page: Rectangle {
+                                x: (parent.width - self.width) / 2; y: parent.height - 3px;
+                                width: 28px; height: 3px; border-radius: 2px; background: root.accent;
+                            }
                             Text {
                                 text: tab.name; color: root.page == tab.page ? root.ink : root.muted;
                                 font-size: 13px; font-weight: root.page == tab.page ? 700 : 500;
@@ -370,21 +380,21 @@ export component MainWindow inherits Window {
                 padding-top: 16px; padding-bottom: 12px;
                 spacing: 0px;
                 if root.page == "discover": VerticalLayout {
-                    spacing: 12px;
+                    spacing: 8px;
                     vertical-stretch: 1;
                     HorizontalLayout {
                         spacing: 10px;
                         VerticalLayout {
                             spacing: 6px;
-                            Text { text: "Video library"; color: root.ink; font-size: root.compact-view ? 28px : 34px; font-weight: 700; }
-                            if !root.compact-view: Text { text: "Open a channel or download a single video"; color: root.muted; font-size: 13px; }
+                            Text { text: "Video library"; color: root.ink; font-size: root.compact-view ? 24px : 30px; font-weight: 700; }
+                            if !root.compact-view && root.videos.length == 0: Text { text: "Browse a channel or open a single video"; color: root.muted; font-size: 13px; }
                         }
                         Rectangle { horizontal-stretch: 1; background: transparent; }
                         if root.videos.length > 0: Rectangle {
-                            width: 102px; height: 30px; border-radius: 15px;
+                            width: 146px; height: 30px; border-radius: 15px;
                             background: root.surface; border-width: 1px; border-color: root.edge;
                             Text {
-                                text: root.videos.length + (root.videos.length == 1 ? " video" : " videos");
+                                text: root.visible-selected-items + " of " + root.videos.length + " selected";
                                 color: root.muted; font-size: 12px; font-weight: 600;
                                 horizontal-alignment: center; vertical-alignment: center;
                             }
@@ -411,11 +421,10 @@ export component MainWindow inherits Window {
                         }
                         ControlButton {
                             width: 176px; height: 47px;
-                            label: root.loading ? "Loading..." : "Load channel or video";
-                            enabled: !root.loading;
+                            label: root.loading ? "Cancel lookup" : "Load channel or video";
                             primary: true;
                             accent: root.accent; accent-ink: root.accent-ink; surface: root.surface; border: root.edge; text-color: root.ink;
-                            clicked => { root.load-channel(); }
+                            clicked => { if root.loading { root.cancel-lookup(); } else { root.load-channel(); } }
                         }
                     }
                     HorizontalLayout {
@@ -638,7 +647,7 @@ export component MainWindow inherits Window {
                             spacing: 4px;
                             Text { text: root.channel-name; color: root.ink; font-size: 17px; font-weight: 700; overflow: elide; }
                             Text {
-                                text: root.video-search != "" ? root.visible-selected-items + " of " + root.videos.length + " matching videos selected" : root.selected-count;
+                                text: root.video-search != "" ? root.videos.length + " matching videos" : root.videos.length == 0 ? "Paste a link above" : root.videos.length + (root.videos.length == 1 ? " upload" : " uploads");
                                 color: root.muted; font-size: 12px;
                             }
                         }
@@ -664,7 +673,7 @@ export component MainWindow inherits Window {
                         background: root.surface;
                         border-width: 1px; border-color: root.edge;
                         border-radius: 8px;
-                        height: min((root.videos.length > 0 ? 16px + root.videos.length * root.library-row-height + (root.expanded-video-id == "" ? 0px : root.library-title-expansion) : 240px) + (root.show-pagination ? 44px : 0px), max(root.show-pagination ? 165px : 120px, root.height - (root.compact-view ? 414px : 464px) - (root.channel-error == "" ? 0px : 58px)));
+                        height: min((root.videos.length > 0 ? 16px + root.videos.length * root.library-row-height + (root.expanded-video-id == "" ? 0px : root.library-title-expansion) : 240px) + (root.show-pagination ? 44px : 0px), max(root.show-pagination ? 165px : 120px, root.height - (root.compact-view ? 378px : 412px) - (root.channel-error == "" ? 0px : 58px)));
                         VerticalLayout {
                             spacing: 0px;
                             if root.videos.length > 0: ScrollView {
@@ -708,7 +717,7 @@ export component MainWindow inherits Window {
                                         }
                                         HorizontalLayout {
                                             x: 0px; y: 0px; height: root.library-row-height;
-                                            padding-left: 20px; padding-right: video.title-long ? 108px : 22px;
+                                            padding-left: 12px; padding-right: video.title-long ? 108px : 22px;
                                             spacing: 14px;
                                             Rectangle {
                                                 width: 32px;
@@ -738,7 +747,7 @@ export component MainWindow inherits Window {
                                                     height: 47px; y: (parent.height - self.height) / 2;
                                                     spacing: 5px;
                                                     Text {
-                                                        height: 24px; text: video.title; color: root.ink; font-size: root.compact-view ? 16px : 17px;
+                                                        height: 24px; text: video.title; color: root.ink; font-size: root.compact-view ? 14px : 16px;
                                                         font-weight: video.selected ? 700 : 600; overflow: elide;
                                                         Tooltip { text: @markdown("\{video.title}"); }
                                                     }
@@ -858,6 +867,9 @@ export component MainWindow inherits Window {
                                 }
                                 Rectangle { height: 1px; background: root.edge; }
                                 if root.selected-items > 0: ScrollView {
+                                    init => { root.selection-first-row = 0; }
+                                    changed visible-height => { root.selection-visible-rows = Math.ceil(self.visible-height / 76px) + 1; }
+                                    scrolled => { root.selection-first-row = max(0, Math.floor(-self.content-y / 76px)); }
                                     vertical-stretch: 1;
                                     VerticalLayout {
                                         spacing: 0px;
@@ -928,11 +940,12 @@ export component MainWindow inherits Window {
                                     HorizontalLayout {
                                         height: 52px; spacing: 8px;
                                         for format in [
-                                            { id: "video", name: "Video", hint: "MP4 preferred" },
-                                            { id: "audio", name: "Audio MP3", hint: "Audio only" },
-                                            { id: "captions", name: "Captions", hint: "English subtitles" }
+                                            { id: "video", name: "Video", hint: "Best streams" },
+                                            { id: "audio", name: "Audio MP3", hint: "Convert" },
+                                            { id: "source", name: "Source audio", hint: "No conversion" },
+                                            { id: "captions", name: "Captions", hint: "English" }
                                         ]: ControlButton {
-                                            width: 119px; height: 52px;
+                                            width: (parent.width - 24px) / 4; height: 52px;
                                             label: format.name; hint: format.hint; selected: root.mode == format.id;
                                             accent: root.accent; accent-ink: root.accent-ink; surface: root.field; border: root.edge; text-color: root.ink;
                                             clicked => { root.mode = format.id; }
@@ -1015,7 +1028,7 @@ export component MainWindow inherits Window {
                                     spacing: 5px;
                                     Text {
                                         height: 19px;
-                                        text: root.download-error == "" ? "Ready to download" : "Download error";
+                                        text: root.download-error != "" ? "Download error" : root.preparing-tools ? "Preparing download tools..." : "Ready to download";
                                         color: root.download-error == "" ? root.ink : root.mono ? #e3d5cb : #ffb0b9; font-size: 15px; font-weight: 700;
                                     }
                                     Text {
@@ -1023,7 +1036,7 @@ export component MainWindow inherits Window {
                                         text: root.download-error != "" ? root.download-error :
                                             root.selected-count + "  ·  " + (root.mode == "video"
                                                 ? (root.quality == "best" ? "Video, best quality" : "Video, up to " + root.quality + "p")
-                                                : root.mode == "audio" ? "Audio MP3" : "Captions");
+                                                : root.mode == "audio" ? "Audio MP3" : root.mode == "source" ? "Original audio stream" : "Captions");
                                         color: root.download-error == "" ? root.muted : root.ink; font-size: 12px; overflow: elide;
                                     }
                                 }
@@ -1032,7 +1045,7 @@ export component MainWindow inherits Window {
                                 ControlButton {
                                     width: parent.width; height: 46px; y: (parent.height - self.height) / 2;
                                     label: "Start downloads →";
-                                    primary: true; enabled: root.selected-items > 0 && !root.loading;
+                                    primary: true; enabled: root.selected-items > 0 && !root.loading && !root.preparing-tools;
                                     accent: root.accent; accent-ink: root.accent-ink; surface: root.surface; border: root.edge; text-color: root.ink;
                                     clicked => { root.start-download(); }
                                 }
@@ -1282,7 +1295,7 @@ export component MainWindow inherits Window {
                 Rectangle { width: 7px; background: transparent;
                     Rectangle { width: 7px; height: 7px; y: (parent.height - self.height) / 2; border-radius: 4px; background: root.muted; }
                 }
-                Text { text: root.status-text; color: root.muted; font-size: 12px; overflow: elide; horizontal-stretch: 1; vertical-alignment: center; }
+                Text { text: root.preparing-tools ? "Checking download tools..." : root.status-text; color: root.muted; font-size: 12px; overflow: elide; horizontal-stretch: 1; vertical-alignment: center; }
                 Text { text: "THEME"; color: root.faded; font-size: 11px; font-weight: 700; vertical-alignment: center; }
                 Rectangle { width: 78px; background: transparent;
                     ControlButton {

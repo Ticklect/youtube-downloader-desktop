@@ -186,7 +186,7 @@ fn fetch_at_path(
     valid_image(&path).then_some(published)
 }
 
-/// Loads thumbnails on one worker, prioritizing the latest requested range.
+/// Loads thumbnails on a bounded worker pool, prioritizing the latest requested range.
 pub struct VisibleThumbnailLoader {
     requests: Arc<VisibleRequests>,
 }
@@ -195,9 +195,11 @@ struct VisibleRequests {
     // None means the loader was dropped and any pending requests were discarded.
     pending: Mutex<Option<VecDeque<String>>>,
     wake: Condvar,
+    statuses: Mutex<HashMap<String, ThumbnailStatus>>,
 }
 
 enum ThumbnailStatus {
+    Fetching,
     Ready,
     RetryAfter(Instant),
 }
@@ -216,35 +218,76 @@ impl VisibleRequests {
 }
 
 impl VisibleThumbnailLoader {
-    pub fn new(update: impl Fn(Vec<String>) + Send + 'static) -> Self {
-        Self::with_fetch(|id| fetch_at_path(id, cache_path(id)?, download), update)
+    pub fn new(update: impl Fn(Vec<String>) + Send + Sync + 'static) -> Self {
+        let loader = Self::empty();
+        let update = Arc::new(update);
+        for _ in 0..4 {
+            let notify = update.clone();
+            loader.start_worker(
+                |id| fetch_at_path(id, cache_path(id)?, download),
+                move |ids| notify(ids),
+                true,
+            );
+        }
+        loader
     }
 
+    fn empty() -> Self {
+        Self {
+            requests: Arc::new(VisibleRequests {
+                pending: Mutex::new(Some(VecDeque::new())),
+                wake: Condvar::new(),
+                statuses: Mutex::new(HashMap::new()),
+            }),
+        }
+    }
+
+    #[cfg(test)]
     fn with_fetch(
-        mut fetch: impl FnMut(&str) -> Option<bool> + Send + 'static,
+        fetch: impl FnMut(&str) -> Option<bool> + Send + 'static,
         update: impl Fn(Vec<String>) + Send + 'static,
     ) -> Self {
-        let requests = Arc::new(VisibleRequests {
-            pending: Mutex::new(Some(VecDeque::new())),
-            wake: Condvar::new(),
-        });
-        let worker_requests = Arc::clone(&requests);
+        let loader = Self::empty();
+        loader.start_worker(fetch, update, false);
+        loader
+    }
+
+    fn start_worker(
+        &self,
+        mut fetch: impl FnMut(&str) -> Option<bool> + Send + 'static,
+        update: impl Fn(Vec<String>) + Send + 'static,
+        report_cached: bool,
+    ) {
+        let requests = Arc::clone(&self.requests);
         std::thread::spawn(move || {
-            let mut statuses = HashMap::new();
-            while let Some(id) = worker_requests.next() {
-                match statuses.get(&id) {
-                    Some(ThumbnailStatus::Ready) => continue,
-                    Some(ThumbnailStatus::RetryAfter(at)) if Instant::now() < *at => continue,
-                    _ => {}
+            while let Some(id) = requests.next() {
+                {
+                    let mut statuses = requests.statuses.lock().unwrap_or_else(|e| e.into_inner());
+                    match statuses.get(&id) {
+                        Some(ThumbnailStatus::Fetching | ThumbnailStatus::Ready) => continue,
+                        Some(ThumbnailStatus::RetryAfter(at)) if Instant::now() < *at => continue,
+                        _ => {}
+                    }
+                    statuses.insert(id.clone(), ThumbnailStatus::Fetching);
                 }
-                match fetch(&id) {
+                let result = fetch(&id);
+                let mut statuses = requests.statuses.lock().unwrap_or_else(|e| e.into_inner());
+                match result {
                     Some(published) => {
-                        statuses.insert(id.clone(), ThumbnailStatus::Ready);
-                        if published {
+                        // A filtered row can be recreated without its old image.
+                        // Let those rows ask for the cached file again.
+                        if report_cached {
+                            statuses.remove(&id);
+                        } else {
+                            statuses.insert(id.clone(), ThumbnailStatus::Ready);
+                        }
+                        drop(statuses);
+                        if published || report_cached {
                             update(vec![id]);
                         }
                     }
                     None => {
+                        statuses.retain(|_, status| !matches!(status, ThumbnailStatus::RetryAfter(at) if *at <= Instant::now()));
                         statuses.insert(
                             id,
                             ThumbnailStatus::RetryAfter(Instant::now() + RETRY_DELAY),
@@ -253,7 +296,6 @@ impl VisibleThumbnailLoader {
                 }
             }
         });
-        Self { requests }
     }
 
     /// Replaces pending work. Put visible IDs first, followed by overscan.
@@ -265,7 +307,7 @@ impl VisibleThumbnailLoader {
             .pending
             .lock()
             .unwrap_or_else(|e| e.into_inner()) = Some(pending);
-        self.requests.wake.notify_one();
+        self.requests.wake.notify_all();
     }
 }
 
@@ -276,7 +318,7 @@ impl Drop for VisibleThumbnailLoader {
             .pending
             .lock()
             .unwrap_or_else(|e| e.into_inner()) = None;
-        self.requests.wake.notify_one();
+        self.requests.wake.notify_all();
     }
 }
 
@@ -402,6 +444,26 @@ mod tests {
         assert_eq!(attempts.load(Ordering::SeqCst), 1);
         assert!(valid_image(&target));
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn visible_workers_report_existing_files_again_after_filtering() {
+        let loader = VisibleThumbnailLoader::empty();
+        let (tx, rx) = std::sync::mpsc::channel();
+        for _ in 0..4 {
+            let tx = tx.clone();
+            loader.start_worker(|_| Some(false), move |ids| tx.send(ids).unwrap(), true);
+        }
+        let ids = (0..12).map(|n| format!("{n:011}")).collect::<Vec<_>>();
+        for _ in 0..2 {
+            loader.request(ids.clone());
+            let mut received = (0..ids.len())
+                .flat_map(|_| rx.recv_timeout(Duration::from_secs(3)).unwrap())
+                .collect::<Vec<_>>();
+            received.sort();
+            assert_eq!(received, ids);
+            loader.request(Vec::new());
+        }
     }
 
     #[test]

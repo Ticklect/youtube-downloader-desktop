@@ -122,6 +122,10 @@ function New-EmbeddedRuntimePayload([string]$sourceDirectory, [string]$payloadPa
     )
     New-Item -ItemType Directory -Path $compressionDirectory | Out-Null
 
+    # PowerShell 7.2+ exposes zlib level 9. Windows PowerShell keeps its original encoder.
+    $level = if ([Enum]::GetNames([IO.Compression.CompressionLevel]) -contains 'SmallestSize') {
+        [IO.Compression.CompressionLevel]::SmallestSize
+    } else { [IO.Compression.CompressionLevel]::Optimal }
     $prepared = @()
     foreach ($entry in $entries) {
         Assert-WindowsExecutable $entry.Path
@@ -136,7 +140,7 @@ function New-EmbeddedRuntimePayload([string]$sourceDirectory, [string]$payloadPa
             $compressedStream = [IO.File]::Create($compressedPath)
             # DeflateStream writes a raw RFC 1951 DEFLATE stream (no zlib/gzip wrapper).
             $deflateStream = [IO.Compression.DeflateStream]::new(
-                $compressedStream, [IO.Compression.CompressionLevel]::Optimal, $true
+                $compressedStream, $level, $true
             )
             $inputStream.CopyTo($deflateStream)
         } finally {
