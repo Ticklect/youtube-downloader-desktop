@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: New immutable release tag, for example standalone-beta-20261029
+        description: New immutable release tag, for example v1.0
         required: true
         type: string
       publish_release:
@@ -76,14 +76,14 @@ jobs:
         env:
           RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
-          $exe = Join-Path $env:GITHUB_WORKSPACE "dist\YouTube Downloader Desktop Beta $env:RELEASE_TAG.exe"
+          $exe = Join-Path $env:GITHUB_WORKSPACE "dist\YouTube Downloader Desktop $env:RELEASE_TAG.exe"
           $notices = Join-Path $env:GITHUB_WORKSPACE "dist\THIRD-PARTY-NOTICES $env:RELEASE_TAG.txt"
           foreach ($path in @($exe, $notices)) {
             if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Required release artifact missing: $path" }
           }
           $hash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToUpperInvariant()
           $checksum = Join-Path $env:GITHUB_WORKSPACE "dist\SHA256SUMS $env:RELEASE_TAG.txt"
-          [IO.File]::WriteAllText($checksum, "$hash  youtubedownloderbeta.exe`r`n", (New-Object Text.UTF8Encoding($false)))
+          [IO.File]::WriteAllText($checksum, "$hash  YouTubeDownloaderDesktop.exe`r`n", (New-Object Text.UTF8Encoding($false)))
           "exe=$exe" >> $env:GITHUB_OUTPUT
           "notices=$notices" >> $env:GITHUB_OUTPUT
           "checksum=$checksum" >> $env:GITHUB_OUTPUT
@@ -114,7 +114,7 @@ jobs:
         run: |
           $publish = Join-Path $env:RUNNER_TEMP ('publish-' + $env:RELEASE_TAG)
           New-Item -ItemType Directory -Path $publish | Out-Null
-          $exe = Join-Path $publish 'youtubedownloderbeta.exe'
+          $exe = Join-Path $publish 'YouTubeDownloaderDesktop.exe'
           $notices = Join-Path $publish 'THIRD-PARTY-NOTICES.txt'
           $checksum = Join-Path $publish 'SHA256SUMS.txt'
           Copy-Item -LiteralPath $env:SOURCE_EXE -Destination $exe
@@ -123,7 +123,7 @@ jobs:
           if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToUpperInvariant() -ne $env:EXE_SHA256) {
             throw 'Staged release executable SHA-256 changed.'
           }
-          $expectedChecksumLine = "$($env:EXE_SHA256)  youtubedownloderbeta.exe"
+          $expectedChecksumLine = "$($env:EXE_SHA256)  YouTubeDownloaderDesktop.exe"
           if ((Get-Content -LiteralPath $checksum -Raw).Trim() -ne $expectedChecksumLine) {
             throw 'Staged release checksum asset does not match the executable.'
           }
@@ -151,10 +151,10 @@ jobs:
           # The preflight check rejects existing tags. Do not use --clobber or
           # update an existing release: every dispatch publishes a new tag.
           & gh release create $env:RELEASE_TAG `
-            (Join-Path $env:PUBLISH_DIR 'youtubedownloderbeta.exe') `
+            (Join-Path $env:PUBLISH_DIR 'YouTubeDownloaderDesktop.exe') `
             (Join-Path $env:PUBLISH_DIR 'THIRD-PARTY-NOTICES.txt') `
             (Join-Path $env:PUBLISH_DIR 'SHA256SUMS.txt') `
-            --title "YouTube Downloader Desktop Beta $env:RELEASE_TAG" `
+            --title "YouTube Downloader Desktop $env:RELEASE_TAG" `
             --notes-file (Join-Path $env:PUBLISH_DIR 'release-notes.md') `
             --latest
           if ($LASTEXITCODE -ne 0) { throw "GitHub release creation failed with exit code $LASTEXITCODE." }

@@ -1,22 +1,22 @@
 # YouTube Downloader Desktop
 
-**Windows x64 | Beta | Free and open source**
+**Windows x64 | Version 1.0 | Free and open source**
 
 A native Windows app for browsing public YouTube channels and saving permitted videos, original audio streams, MP3 files, or available captions. Paste a channel link to browse uploads, or paste a video or Shorts link to go straight to download settings.
 
-**[Download the published Desktop Beta](https://github.com/Ticklect/youtube-downloader-desktop/releases/latest)** · [Screenshots](#screenshots) | [Windows measurements](docs/windows-performance.md)
+**[Download 1.0 for Windows](https://github.com/Ticklect/youtube-downloader-desktop/releases/download/v1.0/YouTubeDownloaderDesktop.exe)** · [Screenshots](#screenshots) | [Windows measurements](docs/windows-performance.md)
 
-The screenshots show the current source build. The [published Windows Beta](https://github.com/Ticklect/youtube-downloader-desktop/releases/latest) predates the new layout, source audio option and adaptive scheduling.
+[Release notes, SHA-256 checksum and third-party notices](https://github.com/Ticklect/youtube-downloader-desktop/releases/tag/v1.0)
 
 ## Install
 
-1. Open the [latest Desktop Beta release](https://github.com/Ticklect/youtube-downloader-desktop/releases/latest) and download the standalone Windows x64 EXE.
-2. Run **`youtubedownloderbeta.exe`**. The standalone build embeds yt-dlp, FFmpeg, FFprobe, and Deno; you do not need to download those tools or keep a `bin` folder beside the EXE.
+1. Open the [latest desktop release](https://github.com/Ticklect/youtube-downloader-desktop/releases/latest) and download the standalone Windows x64 EXE.
+2. Run **`YouTubeDownloaderDesktop.exe`**. The standalone build embeds yt-dlp, FFmpeg, FFprobe, and Deno; you do not need to download those tools or keep a `bin` folder beside the EXE.
 3. Keep the accompanying third-party notices file with the EXE; it contains the bundled tools' license texts and attributions.
 
 On first launch, the app extracts the embedded tools into a versioned directory under `%LOCALAPPDATA%\YouTube Downloader Desktop\tools\`. This is separate from the saved session and thumbnail cache, so updating or extracting the runtime does not reset your settings, saved channels, selected videos, or download history. The app does not require a separate installation of Rust, Python, FFmpeg, or yt-dlp.
 
-The Beta is currently **Windows x64 only**. It has no installer and is not Authenticode-signed, so Windows may show a publisher or reputation warning. Only run an EXE obtained from a source you trust and verify its published SHA-256 when one is provided. Signing would require a trusted code-signing certificate; bundling dependencies does not remove Windows trust warnings.
+Version 1.0 is **Windows x64 only**. It has no installer and is not Authenticode-signed, so Windows may show a publisher or reputation warning. Only run an EXE obtained from a source you trust and verify its published SHA-256 when one is provided. Signing would require a trusted code-signing certificate; bundling dependencies does not remove Windows trust warnings.
 
 Older Windows x64 ZIP packages contain the EXE and a separate `bin` directory. They are legacy portable packages and are **not** the standalone single-EXE build described above.
 
@@ -43,13 +43,13 @@ Use **From your searches** to pin frequently visited channels to the **Saved** s
 
 **Mono theme**
 
-![YouTube Downloader Desktop Beta in Mono theme](docs/screenshots/mono-library.png)
+![YouTube Downloader Desktop 1.0 in Mono theme](docs/screenshots/mono-library.png)
 
-Captured from the standalone Windows source build using a sample channel and simulated download history. No real download history is shown.
+Captured from the standalone Windows app using a sample channel and simulated download history. No real download history is shown.
 
 ## What it supports
 
-| Feature | Current source build |
+| Feature | Version 1.0 |
 | --- | --- |
 | Channel browsing | Up to 1,000 upload positions in batches of 200, with the next page saved across restarts |
 | Direct downloads | A public watch, Shorts, or `youtu.be` link opens Download settings |
@@ -60,7 +60,7 @@ Captured from the standalone Windows source build using a sample channel and sim
 | Downloads | Folder selection, progress, cancellation, retries, queue recovery, and completed-file locations |
 | Processing | yt-dlp, FFmpeg, FFprobe, and Deno embedded in the standalone EXE and extracted locally on first launch |
 
-Some uploads, formats, or captions may not be available. YouTube can change how videos are delivered, so not every download will succeed. Private, members-only, login-restricted, and DRM-protected content are not supported. This is a **Beta**, not a guarantee of uninterrupted downloads.
+Some uploads, formats, or captions may not be available. YouTube can change how videos are delivered, so not every download will succeed. Private, members-only, login-restricted, and DRM-protected content are not supported.
 
 Scroll near the end of the unfiltered list or click **Load more videos** to browse older uploads. Selections stay checked while the next batch loads. If a page fails, click **Retry loading**. If a disk or permission issue prevents the queue from saving, resolve the issue and click **Retry saving and resume**.
 
@@ -90,7 +90,7 @@ PowerShell 7.2 or newer enables stronger DEFLATE compression. Windows PowerShell
 To run the Windows GUI smoke tests against that EXE:
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/smoke-beta-acceptance.ps1 -Executable 'dist\YouTube Downloader Desktop Beta Local-Build.exe' -CaptureMatrix
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/smoke-beta-acceptance.ps1 -Executable 'dist\YouTube Downloader Desktop Local-Build.exe' -CaptureMatrix
 ```
 
 Those tests use isolated sample data, not your real downloaded files. Your regular app settings and history are stored under `%LOCALAPPDATA%\YouTube Downloader Desktop\`.

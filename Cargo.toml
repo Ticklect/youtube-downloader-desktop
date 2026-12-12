@@ -1,6 +1,6 @@
 [package]
 name = "youtube-downloader-desktop"
-version = "0.0.0-beta"
+version = "1.0.0"
 edition = "2021"
 build = "build.rs"
 description = "Native Windows YouTube downloader with a Rust and Slint interface"

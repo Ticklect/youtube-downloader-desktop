@@ -149,7 +149,7 @@ component MediaThumbnail inherits Rectangle {
 }
 
 export component MainWindow inherits Window {
-    title: "YouTube Downloader Desktop — Beta";
+    title: "YouTube Downloader Desktop — 1.0";
     icon: @image-url("../assets/app-icon.png");
     no-frame: true;
     min-width: 880px;
@@ -1272,8 +1272,8 @@ export component MainWindow inherits Window {
                 if root.page == "legal": VerticalLayout {
                     spacing: 25px;
                     Text { text: "About & legal"; color: root.ink; font-size: 29px; font-weight: 700; }
-                    Text { text: "A native Windows downloader powered by Rust, Slint, yt-dlp, FFmpeg and Deno."; color: root.muted; font-size: 14px; }
-                    Text { text: "Runs locally. No account or online service is required."; color: root.muted; font-size: 13px; }
+                    Text { text: "YouTube Downloader Desktop 1.0   |   Windows x64"; color: root.muted; font-size: 14px; }
+                    Text { text: "Built with Rust and Slint. Uses yt-dlp, FFmpeg, FFprobe and Deno."; color: root.muted; font-size: 13px; }
                     Text { text: "Download only files you own or have permission to save."; color: root.muted; font-size: 13px; }
                     AboutSlint {}
                     ControlButton {

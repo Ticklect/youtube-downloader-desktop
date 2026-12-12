@@ -87,14 +87,14 @@ if ($ExerciseRealChannelPagination -and (-not $ExerciseRealChannelLoad -or $Wind
     throw 'ExerciseRealChannelPagination requires ExerciseRealChannelLoad and a normal-size window.'
 }
 if (-not $Executable) {
-    $packagedBeta = Join-Path $root 'dist\YouTube Downloader Desktop Beta\YouTube Downloader Desktop.exe'
-    $Executable = if (Test-Path -LiteralPath $packagedBeta) { $packagedBeta } else {
+    $packagedApp = Join-Path $root 'dist\YouTube Downloader Desktop.exe'
+    $Executable = if (Test-Path -LiteralPath $packagedApp) { $packagedApp } else {
         Join-Path $root 'target\release\youtube-downloader-desktop.exe'
     }
 }
 if (-not (Test-Path -LiteralPath $Executable)) { throw "Missing app: $Executable" }
 $Executable = [IO.Path]::GetFullPath($Executable)
-function Get-NewestBetaSourceTimestamp {
+function Get-NewestAppSourceTimestamp {
     $sourceFiles = @(
         Get-ChildItem -LiteralPath (Join-Path $root 'src') -Recurse -File -Filter '*.rs'
         Get-ChildItem -LiteralPath (Join-Path $root 'ui') -Recurse -File -Filter '*.slint'
@@ -104,11 +104,11 @@ function Get-NewestBetaSourceTimestamp {
     )
     return @($sourceFiles | ForEach-Object { $_.LastWriteTimeUtc } | Sort-Object -Descending)[0]
 }
-$newestSource = Get-NewestBetaSourceTimestamp
+$newestSource = Get-NewestAppSourceTimestamp
 $buildTimestamp = (Get-Item -LiteralPath $Executable).LastWriteTimeUtc
 $buildHash = (Get-FileHash -LiteralPath $Executable -Algorithm SHA256).Hash
 if ($buildTimestamp -lt $newestSource -and -not $AllowStaleExecutable) {
-    throw ("Executable was built at {0:u}, before the latest source modification {1:u}. Build the current beta first (or use -AllowStaleExecutable to diagnose an old binary)." -f $buildTimestamp, $newestSource)
+    throw ("Executable was built at {0:u}, before the latest source modification {1:u}. Rebuild the executable first (or use -AllowStaleExecutable to diagnose an old binary)." -f $buildTimestamp, $newestSource)
 }
 Write-Output ('GUI_EXECUTABLE=' + $Executable)
 Write-Output ('GUI_EXECUTABLE_UTC=' + $buildTimestamp.ToString('o'))
@@ -271,7 +271,7 @@ try {
     $titleBuffer = New-Object System.Text.StringBuilder(256)
     [void][WindowCapture]::GetWindowText($handle, $titleBuffer, $titleBuffer.Capacity)
     $windowTitle = $titleBuffer.ToString()
-    $expectedTitle = 'YouTube Downloader Desktop ' + [char]0x2014 + ' Beta'
+    $expectedTitle = 'YouTube Downloader Desktop ' + [char]0x2014 + ' 1.0'
     if ($windowTitle -ne $expectedTitle) {
         if (-not $AllowStaleExecutable) {
             throw ('Unexpected application title; this may be an older build: ' + $windowTitle)
@@ -1143,10 +1143,10 @@ try {
         if ($pixel.R -lt 4 -and $pixel.G -lt 4 -and $pixel.B -lt 4) {
             throw 'Native screenshot is entirely black in the viewport; capture is invalid.'
         }
-        $latestAtCapture = Get-NewestBetaSourceTimestamp
+        $latestAtCapture = Get-NewestAppSourceTimestamp
         if ($latestAtCapture -gt $buildTimestamp) {
             Write-Output 'GUI_CAPTURE_STALE_SOURCE_CHANGED=true'
-            if (-not $AllowStaleExecutable) { throw 'Source changed after the executable was built; screenshot cannot be treated as current beta evidence.' }
+            if (-not $AllowStaleExecutable) { throw 'Source changed after the executable was built; screenshot cannot be treated as current build evidence.' }
         }
         if ((Get-FileHash -LiteralPath $Executable -Algorithm SHA256).Hash -ne $buildHash) {
             throw 'Executable changed during GUI smoke run; screenshot provenance is invalid.'

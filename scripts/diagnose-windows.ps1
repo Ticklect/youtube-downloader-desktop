@@ -2,7 +2,7 @@ param([string]$Executable = "")
 $ErrorActionPreference = 'Stop'
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 if (-not $Executable) {
-    $Executable = Join-Path $root 'dist\YouTube Downloader Desktop Beta\YouTube Downloader Desktop.exe'
+    $Executable = Join-Path $root 'dist\YouTube Downloader Desktop.exe'
 }
 $src = @'
 using System;

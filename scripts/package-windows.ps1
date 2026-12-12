@@ -13,7 +13,7 @@ if ($Tag -and $Tag -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$') {
     throw 'Package tag must be 1-40 ASCII letters, digits, periods, underscores or hyphens.'
 }
 $suffix = if ($Tag) { ' ' + $Tag } else { '' }
-$outputName = 'YouTube Downloader Desktop Beta' + $suffix
+$outputName = 'YouTube Downloader Desktop' + $suffix
 $outputExe = Join-Path $dist ($outputName + '.exe')
 $outputNotices = Join-Path $dist ('THIRD-PARTY-NOTICES' + $suffix + '.txt')
 
@@ -290,7 +290,7 @@ try {
     }
 
     $noticesBuilder = [Text.StringBuilder]::new()
-    [void]$noticesBuilder.AppendLine('YouTube Downloader Desktop Beta — Third-Party Notices')
+    [void]$noticesBuilder.AppendLine('YouTube Downloader Desktop 1.0 — Third-Party Notices')
     [void]$noticesBuilder.AppendLine('')
     [void]$noticesBuilder.AppendLine('This application is licensed under GNU AGPL version 3; see the complete license text below.')
     [void]$noticesBuilder.AppendLine('Bundled runtime components and their license texts follow.')
