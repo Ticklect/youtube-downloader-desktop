@@ -31,6 +31,10 @@ The app keeps the first page of up to four channels in memory for one minute. Sw
 
 Use **From your searches** to pin frequently visited channels to the **Saved** shelf. Suggestions come from successful channel loads on this computer. The footer lets you switch between **YouTube Red** and **Mono** or enter fullscreen.
 
+### Christmas theme (current source builds)
+
+Choose **Christmas** in the footer for a seasonal palette and a snow-plough animation. Choose **Snow off** to keep the colours without motion. Your theme and snow preference are saved on this computer. New sessions still start in YouTube Red.
+
 ## Screenshots
 
 **Library**

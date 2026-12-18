@@ -68,6 +68,10 @@ pub struct SavedState {
     pub schema: u32,
     #[serde(default = "default_theme")]
     pub theme: String,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub christmas_theme: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub snow_disabled: bool,
     pub channel_name: String,
     pub channel_url: String,
     // Older sessions have no cursor. Zero records an exhausted channel.
@@ -80,6 +84,10 @@ pub struct SavedState {
     pub folder: PathBuf,
     pub videos: Vec<SavedVideo>,
     pub jobs: Vec<SavedJob>,
+}
+
+fn is_false(value: &bool) -> bool {
+    !value
 }
 
 fn default_theme() -> String {
@@ -353,6 +361,8 @@ mod tests {
         SavedState {
             schema: SCHEMA_VERSION,
             theme: "red".into(),
+            christmas_theme: false,
+            snow_disabled: false,
             channel_name: "Test creator".into(),
             channel_url: "https://www.youtube.com/@TestCreator/videos".into(),
             channel_next_start: None,
@@ -415,12 +425,24 @@ mod tests {
         let encoded = serde_json::to_string(&state).unwrap();
         let decoded: SavedState = serde_json::from_str(&encoded).unwrap();
         assert_eq!(decoded.theme, "mono");
+        state.theme = "red".into();
+        state.christmas_theme = true;
+        state.snow_disabled = true;
+        let encoded = serde_json::to_string(&state).unwrap();
+        let rollback: serde_json::Value = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(rollback["theme"], "red");
+        let decoded: SavedState = serde_json::from_str(&encoded).unwrap();
+        decoded.validate().unwrap();
+        assert!(decoded.christmas_theme && decoded.snow_disabled);
         state.theme = "bad-theme".into();
         assert!(state.validate().is_err());
         let mut old: serde_json::Value = serde_json::from_str(&encoded).unwrap();
         old.as_object_mut().unwrap().remove("theme");
+        old.as_object_mut().unwrap().remove("christmas_theme");
+        old.as_object_mut().unwrap().remove("snow_disabled");
         let restored: SavedState = serde_json::from_value(old).unwrap();
         assert_eq!(restored.theme, "red");
+        assert!(!restored.christmas_theme && !restored.snow_disabled);
         assert!(restored.channel_history.is_empty());
         assert!(restored.saved_channels.is_empty());
         // Older desktop builds did not store an upload date in Video.
