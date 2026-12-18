@@ -290,7 +290,7 @@ try {
     }
 
     $noticesBuilder = [Text.StringBuilder]::new()
-    [void]$noticesBuilder.AppendLine('YouTube Downloader Desktop 1.0 — Third-Party Notices')
+    [void]$noticesBuilder.AppendLine('YouTube Downloader Desktop 1.1 — Third-Party Notices')
     [void]$noticesBuilder.AppendLine('')
     [void]$noticesBuilder.AppendLine('This application is licensed under GNU AGPL version 3; see the complete license text below.')
     [void]$noticesBuilder.AppendLine('Bundled runtime components and their license texts follow.')
