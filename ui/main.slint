@@ -91,8 +91,13 @@ component ControlButton inherits Rectangle {
     border-radius: 8px;
     border-width: area.has-focus ? 2px : 1px;
     border-color: area.has-focus ? root.text-color : !root.enabled ? root.border : root.primary ? root.accent : root.border;
-    background: !root.enabled ? root.surface : root.primary ? (area.has-hover ? root.accent.brighter(0.10) : root.accent)
-        : root.selected ? root.surface.brighter(0.48) : root.window-glyph != "" && area.pressed ? #394849 : area.has-hover ? #303037 : root.surface;
+    private property <bool> pointer-down: area.pressed && area.has-hover;
+    background: !root.enabled ? root.surface
+        : root.primary ? (root.pointer-down ? root.accent.darker(0.18) : area.has-hover ? root.accent.brighter(0.10) : root.accent)
+        : root.selected ? root.surface.brighter(root.pointer-down ? 0.27 : area.has-hover ? 0.60 : 0.48)
+        : root.window-glyph != "" && area.pressed ? #394849
+        : area.has-hover ? (root.surface != transparent && root.pointer-down ? root.surface.brighter(0.31) : #303037)
+        : root.surface;
     if root.window-glyph == "": Text {
         text: root.label;
         x: root.left-aligned ? 10px : 5px;
@@ -358,7 +363,9 @@ export component MainWindow inherits Window {
                             border-radius: 9px;
                             border-width: tab-hit.has-focus || (root.christmas && root.page == tab.page) ? 1px : 0px;
                             border-color: root.christmas && root.page == tab.page ? #D9AA57 : root.muted;
-                            background: root.page == tab.page ? root.selected-bg : tab-hit.has-hover ? root.row-hover : transparent;
+                            background: tab-hit.pressed && tab-hit.has-hover ? root.selected-hover.brighter(0.18)
+                                : root.page == tab.page ? (tab-hit.has-hover ? root.selected-hover : root.selected-bg)
+                                : tab-hit.has-hover ? root.row-hover : transparent;
                             if root.page == tab.page: Rectangle {
                                 x: (parent.width - self.width) / 2; y: parent.height - 3px;
                                 width: 28px; height: 3px; border-radius: 2px; background: root.christmas ? #D9AA57 : root.accent;

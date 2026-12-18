@@ -1380,11 +1380,15 @@ fn register_appearance(
                 return;
             }
             if let Some(ui) = weak.upgrade() {
-                ui.set_theme(theme.clone().into());
-                sync_snow(&ui);
+                if ui.get_theme() != theme.as_str() {
+                    ui.set_theme(theme.clone().into());
+                    sync_snow(&ui);
+                }
                 let mut value = state.lock().unwrap();
-                value.theme = theme;
-                save_appearance(&value);
+                if value.theme != theme {
+                    value.theme = theme;
+                    save_appearance(&value);
+                }
             }
         }
     });
@@ -1394,11 +1398,16 @@ fn register_appearance(
         let weak = ui.as_weak();
         move |enabled| {
             if let Some(ui) = weak.upgrade() {
-                ui.set_winter_motion(enabled);
-                sync_snow(&ui);
+                if ui.get_winter_motion() != enabled {
+                    ui.set_winter_motion(enabled);
+                    sync_snow(&ui);
+                }
                 let mut value = state.lock().unwrap();
-                value.snow_disabled = !enabled;
-                save_appearance(&value);
+                let disabled = !enabled;
+                if value.snow_disabled != disabled {
+                    value.snow_disabled = disabled;
+                    save_appearance(&value);
+                }
             }
         }
     });
@@ -2445,7 +2454,19 @@ mod ui_state_tests {
         assert_eq!(ui.get_theme(), "mono");
         assert!(!snapshots.borrow()[2].christmas_theme);
         assert_eq!(snapshots.borrow()[2].theme, "mono");
+        // Re-selecting an active appearance should not encode and save the queue.
+        for _ in 0..5 {
+            ui.invoke_change_theme("mono".into());
+            ui.invoke_change_winter_motion(false);
+        }
         ui.invoke_change_theme("invalid".into());
+        assert_eq!(snapshots.borrow().len(), 3);
+        assert!(!ui.get_winter_motion());
+        // A style painted by an independent caller should still be corrected
+        // by reselecting the persisted preference, without another disk write.
+        ui.set_theme("red".into());
+        ui.invoke_change_theme("mono".into());
+        assert_eq!(ui.get_theme(), "mono");
         assert_eq!(snapshots.borrow().len(), 3);
     }
 
