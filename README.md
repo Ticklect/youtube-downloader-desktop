@@ -2,11 +2,11 @@
 
 A free, open-source Windows x64 app for browsing public YouTube channels and saving videos, audio or captions you have permission to download.
 
-**[Download for Windows](https://github.com/Ticklect/youtube-downloader-desktop/releases/latest)** · [v1.0 release notes and SHA-256](https://github.com/Ticklect/youtube-downloader-desktop/releases/tag/v1.0) · [Windows performance](docs/windows-performance.md)
+**[Download for Windows](https://github.com/Ticklect/youtube-downloader-desktop/releases/latest)** · [v1.1 release notes and SHA-256](https://github.com/Ticklect/youtube-downloader-desktop/releases/tag/v1.1) · [Windows performance](docs/windows-performance.md)
 
 ## Christmas theme
 
-**Coming in v1.1.** Choose **Christmas** in the footer. Toggle **Snow on / Snow off** to switch between animated snowfall and the same festive colours without motion. The Windows v1.0 download does not include this theme.
+**New in v1.1.** Choose **Christmas** in the footer. Toggle **Snow on / Snow off** to switch between animated snowfall and the same festive colours without motion.
 
 | Snow on | Snow off |
 | :---: | :---: |
