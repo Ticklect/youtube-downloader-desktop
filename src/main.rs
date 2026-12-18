@@ -2470,6 +2470,42 @@ mod ui_state_tests {
         assert_eq!(snapshots.borrow().len(), 3);
     }
 
+    #[test]
+    fn holding_enter_does_not_reactivate_a_focused_navigation_tab() {
+        use slint::platform::{Key, WindowEvent};
+        i_slint_backend_testing::init_no_event_loop();
+        let ui = MainWindow::new().unwrap();
+        ui.set_theme("christmas".into());
+        ui.set_page("library".into());
+        ui.show().unwrap();
+        let window = ui.window();
+        window.dispatch_event(WindowEvent::WindowActiveChanged(true));
+        for _ in 0..2 {
+            window.dispatch_event(WindowEvent::KeyPressed {
+                text: Key::Tab.into(),
+            });
+            window.dispatch_event(WindowEvent::KeyReleased {
+                text: Key::Tab.into(),
+            });
+        }
+        window.dispatch_event(WindowEvent::KeyPressed {
+            text: Key::Return.into(),
+        });
+        assert_eq!(ui.get_page(), "setup");
+        ui.set_page("library".into());
+        window.dispatch_event(WindowEvent::KeyPressRepeated {
+            text: Key::Return.into(),
+        });
+        assert_eq!(ui.get_page(), "library");
+        window.dispatch_event(WindowEvent::KeyReleased {
+            text: Key::Return.into(),
+        });
+        window.dispatch_event(WindowEvent::KeyPressed {
+            text: Key::Return.into(),
+        });
+        assert_eq!(ui.get_page(), "setup");
+    }
+
     fn video(id: &str, title: &str) -> Video {
         Video {
             id: id.to_string(),

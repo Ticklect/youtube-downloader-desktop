@@ -45,6 +45,9 @@ component KeyboardTarget {
         enabled: root.enabled;
         key-pressed(event) => {
             if (event.text == Key.Space || event.text == Key.Return) {
+                if (event.repeat) {
+                    return accept;
+                }
                 hit.clicked();
                 if (root.retain-focus-after-key && root.enabled) {
                     keyboard.focus();
@@ -361,8 +364,8 @@ export component MainWindow inherits Window {
                         Rectangle {
                             y: 8px; height: 34px; width: parent.width;
                             border-radius: 9px;
-                            border-width: tab-hit.has-focus || (root.christmas && root.page == tab.page) ? 1px : 0px;
-                            border-color: root.christmas && root.page == tab.page ? #D9AA57 : root.muted;
+                            border-width: tab-hit.has-focus ? 2px : root.christmas && root.page == tab.page ? 1px : 0px;
+                            border-color: tab-hit.has-focus ? root.ink : root.christmas && root.page == tab.page ? #D9AA57 : root.muted;
                             background: tab-hit.pressed && tab-hit.has-hover ? root.selected-hover.brighter(0.18)
                                 : root.page == tab.page ? (tab-hit.has-hover ? root.selected-hover : root.selected-bg)
                                 : tab-hit.has-hover ? root.row-hover : transparent;
