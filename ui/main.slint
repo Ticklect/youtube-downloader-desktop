@@ -189,6 +189,7 @@ export component MainWindow inherits Window {
     in property <string> snow-path;
     in property <float> plough-spray: 0;
     in property <float> snow-digger: 1.04;
+    in property <length> plough-width;
     private property <bool> christmas: root.theme == "christmas";
     private property <bool> mono: root.theme == "mono";
     private property <color> accent: root.christmas ? #A61025 : root.mono ? #eeeeee : #db163d;
@@ -1447,8 +1448,10 @@ export component MainWindow inherits Window {
         }
         Image {
             source: @image-url("../assets/snow-plough.svg");
-            width: 252px; height: 105px;
-            x: root.snow-digger * parent.width - 2px; y: parent.height - self.height + 4px;
+            width: root.plough-width; height: self.width * 120 / 288;
+            // Blade tip (x=2) and ground plane (y=114) in the 288x120 asset.
+            x: root.snow-digger * parent.width - self.width * 2 / 288;
+            y: parent.height - self.height * 114 / 120;
         }
         for speck in 6: Rectangle {
             width: (2 + mod(speck, 3)) * 1px; height: self.width;

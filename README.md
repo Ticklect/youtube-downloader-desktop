@@ -8,6 +8,8 @@ A native Windows app for browsing public YouTube channels and saving permitted v
 
 [Release notes, SHA-256 checksum and third-party notices](https://github.com/Ticklect/youtube-downloader-desktop/releases/tag/v1.0)
 
+> **New in this branch: Christmas theme.** In this source build, choose **Christmas** in the app footer next to **Mono**. Choose **Snow off** to keep the festive colours without animation. This theme is not in the Windows 1.0 download linked above.
+
 ## Install
 
 1. Open the [latest desktop release](https://github.com/Ticklect/youtube-downloader-desktop/releases/latest) and download the standalone Windows x64 EXE.
@@ -29,11 +31,7 @@ Older Windows x64 ZIP packages contain the EXE and a separate `bin` directory. T
 
 The app keeps the first page of up to four channels in memory for one minute. Switching back can reuse that page. Loading the open channel again always requests fresh results. **Cancel lookup** stops a pending request and keeps your previous library.
 
-Use **From your searches** to pin frequently visited channels to the **Saved** shelf. Suggestions come from successful channel loads on this computer. The footer lets you switch between **YouTube Red** and **Mono** or enter fullscreen.
-
-### Christmas theme (current source builds)
-
-Choose **Christmas** in the footer for a seasonal palette and a snow-plough animation. Choose **Snow off** to keep the colours without motion. Your theme and snow preference are saved on this computer. New sessions still start in YouTube Red.
+Use **From your searches** to pin frequently visited channels to the **Saved** shelf. Suggestions come from successful channel loads on this computer. The footer lets you switch between **YouTube Red**, **Mono** and **Christmas** or enter fullscreen.
 
 ## Screenshots
 

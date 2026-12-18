@@ -7,6 +7,9 @@ pub(crate) const INTERVAL_MS: u64 = 50;
 const CLEAR: u32 = 198;
 const END: u32 = 420;
 const FLOOR: f32 = 40.0;
+// Logical pixels. Slint derives sprite height and anchors from the SVG dimensions.
+pub(crate) const PLOUGH_WIDTH: f32 = 196.0;
+const EXIT_MARGIN: f32 = 6.0;
 
 pub(crate) struct Winter {
     frame: u32,
@@ -152,7 +155,7 @@ impl Winter {
         }
         if self.frame >= CLEAR {
             let progress = ((self.frame - CLEAR) as f32 / 212.0).min(1.0);
-            let exit = 0.22_f32.max(258.0 / self.width);
+            let exit = 0.22_f32.max((PLOUGH_WIDTH + EXIT_MARGIN) / self.width);
             self.digger = 1.04 - (1.04 + exit) * progress;
             self.push(self.digger);
             dirty = true;
@@ -185,14 +188,16 @@ impl Winter {
 mod tests {
     use super::*;
     #[test]
-    fn longer_tandem_truck_exits_without_snapping_on_compact_window() {
-        let mut snow = Winter::new();
-        for _ in 0..415 {
-            snow.step(880.0, 532.0);
+    fn plough_clears_viewport_before_cycle_resets_at_multiple_window_sizes() {
+        for width in [720.0, 880.0, 1180.0] {
+            let mut snow = Winter::new();
+            for _ in 0..415 {
+                snow.step(width, 532.0);
+            }
+            assert!(snow.digger * width + PLOUGH_WIDTH <= -EXIT_MARGIN + 0.001);
+            assert_eq!(snow.carry, 0.0);
+            assert!(snow.compacted.iter().any(|&depth| depth > 0.1));
         }
-        assert!(snow.digger * 880.0 + 252.0 <= 0.0);
-        assert_eq!(snow.carry, 0.0);
-        assert!(snow.compacted.iter().any(|&depth| depth > 0.1));
     }
 
     #[test]

@@ -1322,6 +1322,7 @@ fn register_appearance(
     state: &Arc<Mutex<State>>,
     save_appearance: impl Fn(&State) + Clone + 'static,
 ) {
+    ui.set_plough_width(winter::PLOUGH_WIDTH);
     let snow_flakes = Rc::new(VecModel::from(vec![SnowFlake::default(); winter::FLAKES]));
     ui.set_snow_flakes(ModelRc::from(snow_flakes.clone()));
     let snow_timer = Rc::new(slint::Timer::default());
