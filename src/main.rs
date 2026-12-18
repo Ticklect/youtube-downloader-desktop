@@ -10,6 +10,7 @@ mod store;
 mod thumbnails;
 #[cfg(test)]
 mod ui_event_benchmark;
+mod winter;
 
 use engine::{Mode, Video};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
@@ -125,6 +126,7 @@ impl RecentChannels {
 #[derive(Default)]
 struct State {
     theme: String,
+    snow_disabled: bool,
     videos: Vec<(Video, bool)>,
     jobs: Vec<Job>,
     active: usize,
@@ -142,7 +144,14 @@ impl State {
     fn snapshot(&self) -> store::SavedState {
         store::SavedState {
             schema: store::SCHEMA_VERSION,
-            theme: self.theme.clone(),
+            // Keep a legacy-readable fallback so older releases can reopen the queue.
+            theme: if self.theme == "christmas" {
+                "red".into()
+            } else {
+                self.theme.clone()
+            },
+            christmas_theme: self.theme == "christmas",
+            snow_disabled: self.snow_disabled,
             channel_name: self.channel_name.clone(),
             channel_url: self.channel_url.clone(),
             channel_next_start: self.channel_next_start,
@@ -274,7 +283,12 @@ fn restore_state() -> (State, Option<String>) {
                 .count();
             (
                 State {
-                    theme: saved.theme,
+                    theme: if saved.christmas_theme {
+                        "christmas".into()
+                    } else {
+                        saved.theme
+                    },
+                    snow_disabled: saved.snow_disabled,
                     videos: saved
                         .videos
                         .into_iter()
@@ -1303,6 +1317,102 @@ fn show_queue_error(ui: &MainWindow, text: impl Into<String>) {
     show_error(ui, message);
 }
 
+fn register_appearance(
+    ui: &MainWindow,
+    state: &Arc<Mutex<State>>,
+    save_appearance: impl Fn(&State) + Clone + 'static,
+) {
+    ui.set_plough_width(winter::PLOUGH_WIDTH);
+    let snow_flakes = Rc::new(VecModel::from(vec![SnowFlake::default(); winter::FLAKES]));
+    ui.set_snow_flakes(ModelRc::from(snow_flakes.clone()));
+    let snow_timer = Rc::new(slint::Timer::default());
+    let sync_snow = {
+        let snow_timer = snow_timer.clone();
+        let snow_window = ui.as_weak();
+        let snow = Rc::new(std::cell::RefCell::new(winter::Winter::new()));
+        move |ui: &MainWindow| {
+            if ui.get_theme() != "christmas" || !ui.get_winter_motion() {
+                snow_timer.stop();
+                return;
+            }
+            if snow_timer.running() {
+                return;
+            }
+            let snow_window = snow_window.clone();
+            let snow_flakes = snow_flakes.clone();
+            let snow = snow.clone();
+            snow_timer.start(
+                slint::TimerMode::Repeated,
+                std::time::Duration::from_millis(winter::INTERVAL_MS),
+                move || {
+                    let Some(ui) = snow_window.upgrade() else {
+                        return;
+                    };
+                    if ui.window().is_minimized() || !ui.window().is_visible() {
+                        return;
+                    }
+                    let mut snow = snow.borrow_mut();
+                    let size = ui.window().size();
+                    let scale = ui.window().scale_factor();
+                    snow.step(
+                        size.width as f32 / scale,
+                        (size.height as f32 / scale - 93.0).max(1.0),
+                    );
+                    snow.sync(&snow_flakes);
+                    if ui.get_snow_path() != snow.path {
+                        ui.set_snow_path(snow.path.clone());
+                    }
+                    ui.set_plough_spray(snow.spray());
+                    ui.set_snow_digger(snow.digger);
+                },
+            );
+        }
+    };
+    sync_snow(ui);
+    ui.on_change_theme({
+        let state = state.clone();
+        let weak = ui.as_weak();
+        let sync_snow = sync_snow.clone();
+        let save_appearance = save_appearance.clone();
+        move |theme| {
+            let theme = theme.to_string();
+            if !matches!(theme.as_str(), "red" | "mono" | "christmas") {
+                return;
+            }
+            if let Some(ui) = weak.upgrade() {
+                if ui.get_theme() != theme.as_str() {
+                    ui.set_theme(theme.clone().into());
+                    sync_snow(&ui);
+                }
+                let mut value = state.lock().unwrap();
+                if value.theme != theme {
+                    value.theme = theme;
+                    save_appearance(&value);
+                }
+            }
+        }
+    });
+
+    ui.on_change_winter_motion({
+        let state = state.clone();
+        let weak = ui.as_weak();
+        move |enabled| {
+            if let Some(ui) = weak.upgrade() {
+                if ui.get_winter_motion() != enabled {
+                    ui.set_winter_motion(enabled);
+                    sync_snow(&ui);
+                }
+                let mut value = state.lock().unwrap();
+                let disabled = !enabled;
+                if value.snow_disabled != disabled {
+                    value.snow_disabled = disabled;
+                    save_appearance(&value);
+                }
+            }
+        }
+    });
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     if std::env::args().nth(1).as_deref() == Some("--verify-embedded-runtime") {
         runtime::verify_embedded_runtime().map_err(std::io::Error::other)?;
@@ -1380,7 +1490,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
     ui.set_download_folder(folder.display().to_string().into());
-    ui.set_theme(state.lock().unwrap().theme.clone().into());
+    {
+        let value = state.lock().unwrap();
+        ui.set_theme(value.theme.clone().into());
+        ui.set_winter_motion(!value.snow_disabled);
+    }
     // Visual smoke tests override only the displayed palette, without
     // modifying the user's persisted preference.
     if let Ok(theme) = std::env::var("YTD_UI_SMOKE_THEME") {
@@ -1449,22 +1563,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     });
-    ui.on_change_theme({
-        let state = state.clone();
-        let weak = ui.as_weak();
-        move |theme| {
-            let theme = theme.to_string();
-            if !matches!(theme.as_str(), "red" | "mono") {
-                return;
-            }
-            if let Some(ui) = weak.upgrade() {
-                ui.set_theme(theme.clone().into());
-                let mut value = state.lock().unwrap();
-                value.theme = theme;
-                value.persist();
-            }
-        }
-    });
+    register_appearance(&ui, &state, State::persist);
 
     ui.set_preparing_tools(true);
     show_error(
@@ -2329,6 +2428,84 @@ mod ui_state_tests {
         static INIT: std::sync::Once = std::sync::Once::new();
         INIT.call_once(i_slint_backend_testing::init_integration_test_with_system_time);
     }
+    #[test]
+    fn christmas_uses_normal_theme_callbacks_and_saves_motion_preference() {
+        // Thread-local backend: avoid coupling to the app-wide event-loop tests.
+        i_slint_backend_testing::init_no_event_loop();
+        let ui = MainWindow::new().unwrap();
+        let state = Arc::new(Mutex::new(State {
+            theme: "red".into(),
+            ..State::default()
+        }));
+        let snapshots = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let saved = snapshots.clone();
+        register_appearance(&ui, &state, move |state| {
+            saved.borrow_mut().push(state.snapshot())
+        });
+        assert_eq!(ui.get_theme(), "red");
+        ui.invoke_change_theme("christmas".into());
+        assert_eq!(ui.get_theme(), "christmas");
+        ui.invoke_change_winter_motion(false);
+        assert!(!ui.get_winter_motion());
+        assert!(snapshots.borrow()[1].snow_disabled);
+        assert!(snapshots.borrow()[1].christmas_theme);
+        assert_eq!(snapshots.borrow()[1].theme, "red");
+        ui.invoke_change_theme("mono".into());
+        assert_eq!(ui.get_theme(), "mono");
+        assert!(!snapshots.borrow()[2].christmas_theme);
+        assert_eq!(snapshots.borrow()[2].theme, "mono");
+        // Re-selecting an active appearance should not encode and save the queue.
+        for _ in 0..5 {
+            ui.invoke_change_theme("mono".into());
+            ui.invoke_change_winter_motion(false);
+        }
+        ui.invoke_change_theme("invalid".into());
+        assert_eq!(snapshots.borrow().len(), 3);
+        assert!(!ui.get_winter_motion());
+        // A style painted by an independent caller should still be corrected
+        // by reselecting the persisted preference, without another disk write.
+        ui.set_theme("red".into());
+        ui.invoke_change_theme("mono".into());
+        assert_eq!(ui.get_theme(), "mono");
+        assert_eq!(snapshots.borrow().len(), 3);
+    }
+
+    #[test]
+    fn holding_enter_does_not_reactivate_a_focused_navigation_tab() {
+        use slint::platform::{Key, WindowEvent};
+        i_slint_backend_testing::init_no_event_loop();
+        let ui = MainWindow::new().unwrap();
+        ui.set_theme("christmas".into());
+        ui.set_page("library".into());
+        ui.show().unwrap();
+        let window = ui.window();
+        window.dispatch_event(WindowEvent::WindowActiveChanged(true));
+        for _ in 0..2 {
+            window.dispatch_event(WindowEvent::KeyPressed {
+                text: Key::Tab.into(),
+            });
+            window.dispatch_event(WindowEvent::KeyReleased {
+                text: Key::Tab.into(),
+            });
+        }
+        window.dispatch_event(WindowEvent::KeyPressed {
+            text: Key::Return.into(),
+        });
+        assert_eq!(ui.get_page(), "setup");
+        ui.set_page("library".into());
+        window.dispatch_event(WindowEvent::KeyPressRepeated {
+            text: Key::Return.into(),
+        });
+        assert_eq!(ui.get_page(), "library");
+        window.dispatch_event(WindowEvent::KeyReleased {
+            text: Key::Return.into(),
+        });
+        window.dispatch_event(WindowEvent::KeyPressed {
+            text: Key::Return.into(),
+        });
+        assert_eq!(ui.get_page(), "setup");
+    }
+
     fn video(id: &str, title: &str) -> Video {
         Video {
             id: id.to_string(),

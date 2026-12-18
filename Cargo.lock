@@ -5657,7 +5657,7 @@ dependencies = [
 
 [[package]]
 name = "youtube-downloader-desktop"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "flate2",
  "i-slint-backend-testing",
